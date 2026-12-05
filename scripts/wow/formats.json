@@ -1,6 +1,6 @@
 {
   "$comment": "Single machine home for WoW v2 formats. Consumed by gates.sh AND status.mjs. If docs/process/FORMATS.md disagrees with this file, this file wins and the disagreement is a defect. Nothing in gates.py or status.mjs may inline a pattern, a path or a vocabulary word that belongs here.",
-  "version": "0.7.7-draft",
+  "version": "0.7.8-draft",
   "schema_version": "1",
   "$schema_version_comment": "platform/F-76 (v0.7.4): this file is consumed as an API and was versioned as if internal — a key changed type (regex→template) and another was removed between releases, and two consumer checks broke silently, one reporting PASS while grading nothing. schema_version is bumped whenever a key is REMOVED or CHANGES TYPE; a consumer asserts the value it was written against and fails loudly on upgrade. Additive keys and value changes do not bump it. The $removed block below keeps the removal trace.",
   "$removed": {
@@ -1086,7 +1086,8 @@
     "effect_witness_depth": 200,
     "$effect_witness_scope_comment": "ADV-R15b-04 (v0.7.7 R15b): the witness check read only the registry's last two git steps, so ANY later commit to docs/GAPS.md forgave an unwitnessed release, and on a shallow clone it compared nothing and said so nowhere. It now walks every registry version since the commit that brought the rule into the repo — the oldest commit in which formats.json gained the text effect_witness_rule_marker (history older than the rule is not re-graded by an upgrade) — capped at the newest effect_witness_depth registry commits; a row's LATEST release from a witnessed_from value must be witnessed in the row as it stands; the ev: citation must follow the note in the same cell (the row's pre-existing evidence citation is not the ruling's). A shallow clone, a cap hit, or an untracked registry is stated on the verdict line as INCOMPLETE / NOT RUN, never silently passed.",
     "$effect_witness_baseline_comment": "ADV-R16-01 + ADV-R16-05 (v0.7.7 R16b) — supersedes two statements of $effect_witness_scope_comment. (1) BASELINE: the walk starts at the registry as committed just BEFORE the rule arrived — the parent of the oldest commit in which formats.json gained effect_witness_rule_marker, or HEAD when no commit carries the marker yet (rule installed, upgrade not committed; the installer's preview clone). HEAD then IS the commit that parent will be, so the same registry edits are graded on both sides of the upgrade commit: everything from the baseline on (the upgrade commit's own registry change included, and the worktree), nothing before it. The first cut anchored on the rule's commit itself and, with no such commit, read the registry's whole history — pre-rule flips went red until the upgrade was committed and green after. (2) OUTSTANDING release: a row's latest release from a witnessed_from value owes a witness only while the row is away from the value it left; any later version (HEAD or the worktree) in which the row carries that value again cancels it — 'restore the cell' is a remedy that works. The first cut never dropped a release, so a flip committed and then restored refused every kind for ever. Still a release: a second flip after a restore; a row born advisory, tightened, then released; a move to a different blocking value.",
-    "$effect_witness_path_comment": "ADV-R17-01 + ADV-R18-01 (v0.7.7 R17b) — supersedes clause (2) of $effect_witness_baseline_comment, the \"LATEST release\" clause of $effect_witness_scope_comment and the \"One prior version only\" sentence of $effect_witness_comment (ADV-R19-02). The walk kept ONE release per row (R16b: the latest pair), so restoring the last of two releases laundered the first: blocks-new-feature-work → blocks-install → advisory → blocks-install ended green with no witness. The rule is per change, on the path the row took: every step that leaves a witnessed_from value is a release and is kept, in order; a step that brings the row back to a blocking value it left drops that release and every release after it (the only thing that cancels one); each release still kept owes ITS OWN effect_witness note + citation in the row as it stands, so an earlier ruling's note stays in the row; a step off any other value is free. The first unwitnessed release is the one the refusal names. KNOWN LIMIT (ADV-R19-01, OBL-PKG-38): a return to a blocking value the row held earlier in the graded history is read as a restore even when the release it cancels was witnessed, so a witnessed re-tier blocks-install → blocks-new-feature-work edited back is not graded as the release of the feature freeze it is.",
+    "$effect_witness_path_comment": "ADV-R17-01 + ADV-R18-01 (v0.7.7 R17b) — supersedes clause (2) of $effect_witness_baseline_comment, the \"LATEST release\" clause of $effect_witness_scope_comment and the \"One prior version only\" sentence of $effect_witness_comment (ADV-R19-02). The walk kept ONE release per row (R16b: the latest pair), so restoring the last of two releases laundered the first: blocks-new-feature-work → blocks-install → advisory → blocks-install ended green with no witness. The rule is per change, on the path the row took: every step that leaves a witnessed_from value is a release and is kept, in order; a step that brings the row back to a blocking value it left drops that release and every release after it (the only thing that cancels one); each release still kept owes ITS OWN effect_witness note + citation in the row as it stands, so an earlier ruling's note stays in the row; a step off any other value is free. The first unwitnessed release is the one the refusal names. LIMIT BY RULING (PO 2026-12-05, on the model in tests/model-gate-12.py; ADV-R19-01, OBL-PKG-38): a return to a blocking value the row held earlier in the graded history is read as a restore even when the release it cancels was witnessed, so a witnessed re-tier blocks-install → blocks-new-feature-work edited back is not graded as the release of the feature freeze it is.",
+    "$effect_witness_carry_comment": "v0.7.8 (OBL-PKG-38; audit cycle 3, 6.1): three PO rules built against the model. (1) A registry version in which the row is unreadable (mis-celled) or absent carries the row's last open readable version: a step is taken between two open readable versions however many others lie between, so a release made through a typo'd or deleted row is graded. (2) A row that is gone is graded as the row it carried, and an open row with a witnessed_from effect may not be deleted or renamed at all. (3) A struck version carries in the same way; a row that stands struck, or was struck when it went, is not graded. Of two rows with one id the walk reads the open one when one is struck (ADV-R23-02, PO ruling 2026-12-05), else the last.",
     "effect_witness": "effect:\\s*{old}\\s*(?:→|->)\\s*{new}\\s+[0-9]{4}-[0-9]{2}-[0-9]{2}",
     "$effect_witness_comment": "prodsim/F-143 (v0.7.7, OBL-PKG-16): an OPEN row whose effect leaves one of `witnessed_from` between the registry's previous git version and now must carry this note in the row ({old}/{new} are the two effect values, escaped) plus a well-formed ev: citation; GATE-12 refuses the registry otherwise. Editing the effect cell of an open blocking row to `advisory` released the block with no strike, no discharge and no record. One prior version only (HEAD when the worktree differs, else the version before the last commit touching the file); a tightening needs no witness.",
     "spec_kinds": [
@@ -1110,6 +1111,36 @@
       "CLAUDE-WOW-SECTION.md",
       "scripts/wow/GATES-SPEC.md"
     ],
+    "$ratchet_comment": "audit cycle 3, C6 / C7 / C9 (v0.7.8). Package-repo checks of `gates.sh parity` (CHANGELOG.md present). changelog_entry / released_mark / proven_claim / proven_pending: the top CHANGELOG entry may not carry the bold RELEASED stamp in its heading (`**RELEASED …`; the words NOT RELEASED in plain text are not the stamp) while a Proven-against claim in it says pending, in any letter case and with the colon inside or outside the bold (ADV-R23-09). A claim that says the same in other words is not seen - the arm reads one word. byte_ratchet: the size in bytes of every file agents load (byte_ratchet_globs plus the named files), frozen at the v0.7.8 part-1 numbers; a file may shrink, and may grow only with its number raised in the same commit; a new loaded file needs an entry. The absolute budgets are set by the reduction (OBL-PKG-25). literal_ratchet: per engine, the count of LINES matching `pattern` (an inline pattern literal handed to a regex call) may not exceed `max` - the monthly audit's Family C measure, frozen at its cycle-3 value. It is that measure and no more: a single-quoted or non-raw literal, a call split across lines and a pattern held in a variable are not counted, and a comment line that spells a call is (ADV-R23-10).",
+    "changelog_entry": "^##\\s",
+    "released_mark": "\\*\\*\\s*[Rr][Ee][Ll][Ee][Aa][Ss][Ee][Dd]\\b",
+    "proven_claim": "[Pp]roven[ -][Aa]gainst\\W[^\\n]*",
+    "proven_pending": "\\b[Pp][Ee][Nn][Dd][Ii][Nn][Gg]\\b",
+    "byte_ratchet_globs": [
+      "docs/process/*.md"
+    ],
+    "byte_ratchet": {
+      "docs/process/FORMATS.md": 54582,
+      "docs/process/LANES.md": 8610,
+      "docs/process/P0-GROUND.md": 1943,
+      "docs/process/P1-SPEC.md": 9774,
+      "docs/process/P2-PLAN.md": 14530,
+      "docs/process/P3-RUN.md": 31387,
+      "docs/process/P4-REPORT.md": 20062,
+      "docs/process/P5-PUBLISH.md": 7978,
+      "CLAUDE-WOW-SECTION.md": 5578,
+      "GATES-SPEC.md": 74652
+    },
+    "literal_ratchet": {
+      "scripts/wow/gates.py": {
+        "pattern": "re\\.(search|match|fullmatch|finditer|findall|sub|split|compile)\\(r\"",
+        "max": 62
+      },
+      "scripts/wow/status.mjs": {
+        "pattern": "\\.match\\(/|\\.test\\(|new RegExp\\(|\\.replace\\(/|\\.split\\(/",
+        "max": 62
+      }
+    },
     "spec_locations": [
       "scripts/wow/GATES-SPEC.md",
       "GATES-SPEC.md"

@@ -90,4 +90,26 @@ invariant: the checker is not inert
 non-vacuity: runs/261126-fix-r2/evidence/U10/plants.txt
 R
 assert_accepts "the repo-root-relative spelling passes (prodsim/F-134 control)" "$FIX" gate-4 --run 261126-fix-r2
+# audit cycle 3, C6 (v0.7.8): run-all.sh runs under a linked temp directory by default.
+RA_OUT="$(WOW_TEST_TMPDIR_ONLY=1 bash "$WOW_DIR/tests/run-all.sh" 2>&1)"
+case "$RA_OUT" in
+  *"/t (a link)"*) echo "  ok   accepted:  run-all.sh sets TMPDIR to a link by default (C6)"; PASS=$((PASS+1)) ;;
+  *) echo "  FAIL run-all.sh did not set TMPDIR to a link: $RA_OUT"; FAIL=$((FAIL+1)) ;;
+esac
+RA_OUT="$(WOW_TEST_TMPDIR=plain WOW_TEST_TMPDIR_ONLY=1 bash "$WOW_DIR/tests/run-all.sh" 2>&1 | head -1)"
+case "$RA_OUT" in
+  "temp directory for this run: ${TMPDIR:-unset}"|"temp directory for this run: ${TMPDIR:-unset} (a link)")
+     echo "  ok   accepted:  WOW_TEST_TMPDIR=plain leaves TMPDIR as it is (C6 control)"; PASS=$((PASS+1)) ;;
+  *) echo "  FAIL WOW_TEST_TMPDIR=plain changed the temp directory: $RA_OUT"; FAIL=$((FAIL+1)) ;;
+esac
+RA_OUT="$(WOW_TEST_TMPDIR_ONLY=1 bash "$WOW_DIR/tests/run-all.sh" 2>&1)"; RA_RC=$?
+case "$RA_RC:$RA_OUT" in
+  3:*"NOTHING WAS TESTED"*) echo "  ok   REJECTED: the probe switch left set does not read as a pass - it says so and exits non-zero (ADV-R23-05)"; PASS=$((PASS+1)) ;;
+  *) echo "  FAIL run-all.sh with the probe switch set looked like a pass (rc=$RA_RC): $RA_OUT"; FAIL=$((FAIL+1)) ;;
+esac
+RA_OUT="$(TMPDIR=/nonexistent-wow-tmp WOW_TEST_TMPDIR_ONLY=1 bash "$WOW_DIR/tests/run-all.sh" 2>&1)"; RA_RC=$?
+case "$RA_RC:$RA_OUT" in
+  2:*"cannot create a temp directory"*) echo "  ok   REJECTED: run-all.sh stops when no temp directory can be made (C6)"; PASS=$((PASS+1)) ;;
+  *) echo "  FAIL run-all.sh went on without a temp directory (rc=$RA_RC): $RA_OUT"; FAIL=$((FAIL+1)) ;;
+esac
 finish

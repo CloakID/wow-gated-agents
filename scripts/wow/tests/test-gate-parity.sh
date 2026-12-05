@@ -56,10 +56,10 @@ assert_accepts "formats version == CHANGELOG top" "$FIX" parity
 
 # D2: a doc header must equal the version of its last-modifying commit.
 mkdir -p "$FIX/docs/process"
-printf '# X — DRAFT v0.1.0\nbody\n' > "$FIX/docs/process/X.md"
+printf '# X — DRAFT v0.1.0\nbody\n' > "$FIX/docs/process/P0-GROUND.md"
 ( cd "$FIX" && git add -A >/dev/null && git commit -qm "v0.2.0: change X [WOW:publish]" )
 assert_rejects "stale header vs version-titled commit" "$FIX" "last-modifying commit" parity
-( cd "$FIX" && printf '# X — DRAFT v0.2.0\nbody\n' > docs/process/X.md \
+( cd "$FIX" && printf '# X — DRAFT v0.2.0\nbody\n' > docs/process/P0-GROUND.md \
   && git add -A >/dev/null && git commit -qm "v0.2.0: fix header [WOW:publish]" )
 assert_accepts "header matches its last-modifying commit" "$FIX" parity
 
@@ -314,4 +314,47 @@ else
   skip "install.sh absent (installed target) — the seed side of config-key parity is a package-repo check (engine/F-134)"
 fi
 rm -rf "$CK" "$CKDIR"
+# ---- audit cycle 3, C6 / C7 / C9 (v0.7.8): the three package-repo ratchets.
+FIXQ="$(setup_fixture_repo)"
+mkdir -p "$FIXQ/docs/process"
+printf 'Lane refs: [T: [Q: [D: [WOW:publish] [WOW:migrate]\n' > "$FIXQ/docs/process/LANES.md"
+printf '## Way of Working\nTrailers: [T: [Q: [D: [WOW:publish] [WOW:migrate]\n' > "$FIXQ/CLAUDE.md"
+rows_1_12 > "$FIXQ/scripts/wow/GATES-SPEC.md"
+FVQ="$(python3 -c "import json;print(json.load(open('$FIXQ/scripts/wow/formats.json'))['version'])")"
+chlog() { printf '# Changelog\n\n## v%s — today%s\n- real. **Proven against:** Linux: green; macOS: %s\n\n## v0.0.1 — long ago · **RELEASED**\n- **Proven against:** pending for ever\n' "${FVQ%-draft}" "$1" "$2" > "$FIXQ/CHANGELOG.md"; }
+chlog "" "pending — PO run"
+assert_accepts "ratchets, control: an entry not yet RELEASED may say its platform run is pending" "$FIXQ" parity
+chlog " · **RELEASED 2026-12-05**" "pending — PO run"
+assert_rejects "a top entry marked RELEASED while its Proven-against line says pending is refused (C6)" "$FIXQ" \
+  "marked RELEASED while its Proven-against line" parity
+chlog " · **RELEASED 2026-12-05**" "PENDING"
+assert_rejects "the same in capitals is refused (C6, ADV-R23-09)" "$FIXQ" \
+  "marked RELEASED while its Proven-against line" parity
+chlog " — NOT RELEASED" "pending — PO run"
+assert_accepts "the words NOT RELEASED in a heading are not the stamp (C6 control, ADV-R23-09)" "$FIXQ" parity
+chlog " · **RELEASED 2026-12-05**" "green, PO run"
+assert_accepts "RELEASED with the platform run named: passes; an OLDER entry's pending is not read (C6 control)" "$FIXQ" parity
+python3 -c "print('x' * 3000)" > "$FIXQ/docs/process/P0-GROUND.md"
+assert_rejects "a loaded file over its byte ratchet is refused (C7)" "$FIXQ" \
+  "docs/process/P0-GROUND.md is 3001 bytes, over its ratchet of" parity
+printf 'short\n' > "$FIXQ/docs/process/P0-GROUND.md"
+assert_accepts "a loaded file under its ratchet passes (C7 control)" "$FIXQ" parity
+printf 'new\n' > "$FIXQ/docs/process/P9-NEW.md"
+assert_rejects "a NEW loaded file with no ratchet entry is refused (C7)" "$FIXQ" \
+  "docs/process/P9-NEW.md (4 bytes) is text agents load and has no entry" parity
+rm -f "$FIXQ/docs/process/P9-NEW.md"
+printf '# one more: re.search(r"x", y)\n' >> "$FIXQ/scripts/wow/gates.py"
+assert_rejects "one more inline pattern literal in gates.py is refused (C9)" "$FIXQ" \
+  "scripts/wow/gates.py holds 63 lines with an inline pattern literal" parity
+python3 - "$FIXQ/scripts/wow/gates.py" <<'PY'
+import sys
+s = open(sys.argv[1], encoding="utf-8").read()
+open(sys.argv[1], "w", encoding="utf-8").write(s.replace('# one more: re.search(r"x", y)\n', ""))
+PY
+cp "$WOW_DIR/status.mjs" "$FIXQ/scripts/wow/status.mjs"
+assert_accepts "the deriver at its ratchet passes (C9 control)" "$FIXQ" parity
+printf '// one more: x.test(y)\n' >> "$FIXQ/scripts/wow/status.mjs"
+assert_rejects "one more inline pattern literal in status.mjs is refused (C9)" "$FIXQ" \
+  "scripts/wow/status.mjs holds 63 lines with an inline pattern literal" parity
+rm -rf "$FIXQ"
 finish

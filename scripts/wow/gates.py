@@ -2213,83 +2213,59 @@ def _gap_rows():
 
 
 def _gap_effects(text):
-    """{plain id: (effect value, open?)} of every readable registry row in
-    `text` — the minimum of _gap_rows a historical version is compared on."""
+    """{plain id: (effect value, open?, line)} of every registry row in `text`
+    - the minimum of _gap_rows a historical version is compared on. A row the
+    schema cannot read (wrong cell count, effect outside the vocabulary) is a
+    STATE, (None, None, line), never a skip: the walk carries the row's last
+    readable version across it (audit cycle 3, 6.1 and C8). Read through
+    _table_scan; of two readable rows with one id the last is kept, except
+    that an OPEN row is not displaced by a struck twin (the gate reads the
+    open one - ADV-R23-02), and a readable row is not displaced by an
+    unreadable one."""
     gr = F["gap_row"]
     out = {}
-    for ln in text.split("\n"):
+    lines = text.split("\n")
+    rows = [(cells, ln) for _k, cells, _c, _h, ln in _table_scan(lines, with_line=True)]
+    rows += [(_cells(ln), ln) for ln in lines if ln.count("|") < 2]   # a line the table walk does not see
+    for cells, ln in rows:
         if not re.match(gr["row_start"], ln):
             continue
-        cells = _cells(ln)
-        if len(cells) != len(gr["columns"]):
-            continue
-        row = dict(zip(gr["columns"], cells))
-        m = re.match(gr["effect_cell"], row["effect"].strip())
+        rid = cells[0].strip().strip("~")
+        m = re.match(gr["effect_cell"], cells[gr["columns"].index("effect")].strip()) \
+            if len(cells) == len(gr["columns"]) else None
         if m:
-            out[row["id"].strip().strip("~")] = (
-                m.group(1), not re.match(gr["discharged_id"], row["id"].strip()), ln)
+            is_open = not re.match(gr["discharged_id"], cells[0].strip())
+            if is_open or not (out.get(rid) or (None, None))[1]:
+                out[rid] = (m.group(1), is_open, ln)
+        else:
+            out.setdefault(rid, (None, None, ln))
     return out
 
 
 def _unwitnessed_effect_releases():
-    """prodsim/F-143 (v0.7.7) — the check FORMATS §12 has described in the
-    present tense since OBL-PKG-16 and the engine never had: an OPEN row's
-    effect cell edited from a blocking value to anything else released the
-    block with no strike, no discharge and no record, and GATE-12 read the
-    new cell as the truth.
+    """GATE-12's effect-witness walk (FORMATS §12; formats.json
+    gap_row.$effect_witness_*_comment hold the history). Returns (refusals,
+    notes); what could not be checked is a note, printed on the PASS line.
 
-    [What follows is the FIRST form of the check, kept as history: its "two
-    steps only" and the R15b "LATEST release" below were superseded in R15b,
-    R16b and R17b — the rule in force is the per-change one stated in the loop
-    over rows (ADV-R19-02).]
-
-    The smallest honest witness: the registry's last two steps in git are
-    read — the version before the last commit that touched the file → HEAD's
-    version → the worktree — and a row that is open now, was open before the
-    step, and whose effect left `gap_row.witnessed_from` in that step must
-    carry, in the row AS IT STANDS, the note `effect: <old>→<new> <date>`
-    (gap_row.effect_witness) and a well-formed ev: citation. Limits, stated:
-    two steps only (a release followed by a LATER registry commit is
-    forgiven — the F-71 latest-modification limit, and it keeps an upgrade
-    from re-grading old history); a TIGHTENING (advisory → blocking) needs
-    no witness; an untracked registry has no prior version and is not
-    graded."""
-    # ADV-R15b-04 (R15b): the two-step read above was reset by ANY later
-    # commit to the registry (a trailing newline forgave the release — and the
-    # registry is appended to constantly), and on a shallow clone it compared
-    # nothing and said nothing. Now: (1) every registry version since the
-    # commit that brought this rule into the repo (the oldest commit whose
-    # formats.json gained gap_row.effect_witness_rule_marker — history older
-    # than the rule is not re-graded; capped at effect_witness_depth registry
-    # commits) is walked oldest → newest, and a row's LATEST release from a
-    # witnessed_from value must be witnessed in the row as it stands, however
-    # many unrelated commits followed; (2) the citation must FOLLOW the note
-    # in the same cell — the row's pre-existing evidence citation is not the
-    # ruling's; (3) what could not be checked is returned as notes and
-    # printed on the PASS line. Returns (refusals, notes).
-    # ADV-R16-01 + ADV-R16-05 (R16b): two defects of that walk. (1) It kept a
-    # row's latest release and never dropped it, so a flip that was committed
-    # and then RESTORED — the remedy the refusal itself prints — was refused
-    # for ever, for every kind. A release is OUTSTANDING only while the row is
-    # away from the value it left: any later version (HEAD and the worktree
-    # included) in which the row carries that value again cancels it. (2) The
-    # start of the walk moved with commit timing: with the rule installed but
-    # not committed (and in the installer's preview clone) there was no anchor
-    # and the registry's whole history — flips made before the rule existed —
-    # was graded, then un-graded by the upgrade commit. The start is now ONE
-    # rule, the same on both sides of that commit: the BASELINE is the
-    # registry as committed just before the rule arrived — the parent of the
-    # oldest commit in which formats.json gained the rule marker, and HEAD
-    # when no commit carries it yet (HEAD is exactly the commit that parent
-    # will be). Versions graded: baseline → every later registry commit →
-    # the worktree. What the registry said before the baseline is not read.
+    Versions graded: the registry as committed just before the rule arrived
+    (the parent of the oldest commit in which formats.json gained
+    gap_row.effect_witness_rule_marker; HEAD while no commit carries it, so
+    the same edits are graded on both sides of the upgrade commit), every
+    later registry commit (the newest effect_witness_depth), the worktree.
+    The rule, per row, is stated in the loop below. It is built against an
+    exhaustive model, tests/model-gate-12.py: change the walk and the model's
+    pins change in the same commit."""
     gr = F["gap_row"]
     rel = gr["file"]
     cur_txt = read(rp(rel))
     notes = []
     skip = "effect-witness check %s (prodsim/F-143, ADV-R15b-04)"
     head_txt = git("show", "HEAD:" + rel)
-    if not head_txt:
+    # ADV-R23-01 (v0.7.8): an EMPTY committed registry is a committed version -
+    # `git show` prints nothing for it, and "nothing printed" was read as "not
+    # tracked", so a registry committed at zero bytes deleted every open
+    # blocking row unseen. Tracked is asked of git, not of the text.
+    if not git("rev-parse", "--verify", "-q", "HEAD:" + rel).strip():
         return [], [skip % ("NOT RUN: %s has no committed version — there is no earlier state "
                             "to compare an open row's effect with" % rel)]
     # macOS run 2026-12-04: `git rev-parse --show-toplevel` resolves symlinks
@@ -2341,52 +2317,75 @@ def _unwitnessed_effect_releases():
             versions[-1] = ("HEAD", versions[-1][1])
         versions.append(("worktree", after))
     out = []
-    for rid, (_eff_now, is_open, line) in sorted(after.items()):
-        if not is_open:
-            continue
-        # ADV-R17-01 + ADV-R18-01 (R17b). The walk kept ONE release per row —
-        # the latest pair (R16b), then the earliest origin (first R17b draft) —
-        # and each choice laundered the releases it did not keep:
-        # blocks-new-feature-work → blocks-install → advisory → blocks-install
-        # ended green under the first, and under the second one witnessed
-        # release covered a later tighten-and-release for ever. The rule is now
-        # the one FORMATS §12 states, per change, on the path the row took:
+    for rid in sorted(set(k for _lbl, ver in versions for k in ver)):
+        # The rule FORMATS §12 states, per change, on the path the row took:
         #   - every step that LEAVES a witnessed_from value is a release and is
         #     kept, in order (a step off any other value is free and not kept);
         #   - a step that brings the row BACK to a blocking value it left drops
-        #     that release and every release after it — the restore, and the
-        #     only thing that cancels a release (ADV-R16-01);
+        #     that release and every release after it - the restore, and the
+        #     only thing that cancels a release, witnessed or not (PO ruling
+        #     2026-12-05 on the model; the limit it accepts is ADV-R19-01);
         #   - each release still kept owes ITS OWN note `effect: <old>→<new>
-        #     <date>` + citation in the row AS IT STANDS (unchanged) — so the
-        #     note of an earlier ruling stays in the row beside the next one
-        #     (ADV-R18-03; an identical earlier note still satisfies an
-        #     identical later release — OBL-PKG-38).
-        # The first unwitnessed release is the one named.
-        kept = []                                    # [(old, new, base label)]
-        for (base, before), (_lbl, then) in zip(versions, versions[1:]):
-            if rid not in before or rid not in then:
+        #     <date>` + citation in the row AS IT STANDS, so the note of an
+        #     earlier ruling stays in the row beside the next one (an identical
+        #     earlier note still satisfies an identical later release).
+        # v0.7.8, by the model (tests/model-gate-12.py), three PO rules:
+        #   1. a version in which the row is unreadable or absent CARRIES its
+        #      last readable version - a step is taken between two readable
+        #      versions, however many others lie between (a release made
+        #      through a mis-celled or deleted row passed unseen);
+        #   2. a row that is gone is graded as the row it carries, and an open
+        #      blocking row may not be deleted at all (a renamed id is a
+        #      deleted row and a new one);
+        #   3. a STRUCK version carries the last open one in the same way - a
+        #      row struck and un-struck at another value is a step from the
+        #      value it had when it was last open. A row that stands struck,
+        #      or was struck when it went, is not graded.
+        # The first unwitnessed release is the one named, and its restore the
+        # one printed (it cancels every later release too); every OTHER release
+        # still owed is listed with it, so the notes the refusal prints, all
+        # written, end green in one step (ADV-R23-04).
+        kept = []                                    # [(old, new, label of the version left)]
+        prev = None                                  # (label, effect, line): last readable OPEN version
+        struck = False                               # the last readable version is struck
+        for lbl, ver in versions:
+            cur = ver.get(rid)
+            if cur is None or cur[0] is None:
                 continue
-            old_eff, was_open, _l = before[rid]
-            eff = then[rid][0]
-            if old_eff == eff:
+            struck = not cur[1]
+            if struck:
                 continue
-            back = next((i for i, r in enumerate(kept) if r[0] == eff), None)
-            if back is not None:
-                del kept[back:]                      # back at a value it left
-            elif was_open and old_eff in gr["witnessed_from"]:
-                kept.append((old_eff, eff, base))
-
-        claim = _mask_inline_code(line)
+            if prev is not None and prev[1] != cur[0]:
+                back = next((i for i, r in enumerate(kept) if r[0] == cur[0]), None)
+                if back is not None:
+                    del kept[back:]                  # back at a value it left
+                elif prev[1] in gr["witnessed_from"]:
+                    kept.append((prev[1], cur[0], prev[0]))
+            prev = (lbl, cur[0], cur[2])
+        now = after.get(rid)
+        if now is not None and now[0] is None:
+            continue                                 # unreadable as it stands: the row schema refuses it
+        if prev is None or struck:
+            continue                                 # never open and readable, or struck
+        gone = now is None
+        claim = _mask_inline_code(prev[2])
 
         def _noted(a, b):
             note = re.search(fill(gr["effect_witness"], old=re.escape(a),
                                   new=re.escape(b)), claim)
             return bool(note and _has_evidence(claim[note.end():].split("|")[0]))
-        owed = next((r for r in kept if not _noted(r[0], r[1])), None)
+        owed_all = [r for r in kept if not _noted(r[0], r[1])]
+        owed = owed_all[0] if owed_all else None
         if owed is None:
+            if gone and prev[1] in gr["witnessed_from"]:
+                out.append("%s row %s: the row is gone from the registry - it was open with effect "
+                           "%s at %s. An open blocking row leaves the registry by discharge (strike "
+                           "the id, cite the discharge), never by deleting or renaming the line: put "
+                           "the row back as it stood, then discharge it if the obligation is met "
+                           "(OBL-PKG-38)" % (rel, rid, prev[1], prev[0]))
             continue
         old_eff, eff, base = owed
-        out.append("%s row %s: effect changed %s → %s since %s without a witness — an "
+        out.append("%s row %s: effect changed %s → %s since %s without a witness%s — an "
                    "open row's block is released by discharging the row (strike the id, "
                    "cite the discharge), not by editing its effect cell. If the PO did "
                    "re-classify it, say so IN THE ROW, in plain text (a backticked note is a "
@@ -2396,8 +2395,13 @@ def _unwitnessed_effect_releases():
                    "row's own evidence citation is not the ruling's, and a later commit to "
                    "the registry does not forgive the release; otherwise restore the "
                    "cell to %s — a restored row is clean again (prodsim/F-143, OBL-PKG-16, "
-                   "ADV-R15b-04, ADV-R16-01, ADV-R17-01, ADV-R18-01)"
-                   % (rel, rid, old_eff, eff, base, old_eff, eff, old_eff))
+                   "ADV-R15b-04, ADV-R16-01, ADV-R17-01, ADV-R18-01)%s"
+                   % (rel, rid, old_eff, eff, base,
+                      " (the row was since removed from the registry: put it back first)" if gone else "",
+                      old_eff, eff, old_eff,
+                      "" if len(owed_all) < 2 else ". ALSO OWED by this row, each with its own "
+                      "citation: " + ", ".join("`effect: %s\u2192%s <YYYY-MM-DD>`" % (r[0], r[1])
+                                               for r in owed_all[1:])))
     return out, notes
 
 
@@ -4035,7 +4039,7 @@ def gate_7(p5=False, run_id=None):
 # --------------------------------------------------------------------------
 # GATE-8 — plan structural lint
 # --------------------------------------------------------------------------
-def _table_scan(lines):
+def _table_scan(lines, with_line=False):
     """OBL-PKG-20 (engine round 6, audit A4): ONE table-walking discipline.
     Yields (kind, cells, colmap) per pipe-line: kind is 'header' before a
     separator, 'row' after one; colmap maps lowercase header text -> index
@@ -4043,7 +4047,8 @@ def _table_scan(lines):
     state resets at every non-pipe line. Consumers that hand-rolled this walk
     re-imported the F-13/F-18/F-32/F-41/F-44 defect family one instance at a
     time — the escrow walk and the plan task-table walk read through this now;
-    migrating the remaining consumers is the row's open half."""
+    migrating the remaining consumers is the row's open half. With
+    `with_line` the line itself is yielded as a fifth item."""
     header, colmap = None, None
     for ln in lines:
         if ln.count("|") < 2:
@@ -4055,10 +4060,10 @@ def _table_scan(lines):
                 colmap = {h.strip().lower(): i for i, h in enumerate(header)}
             continue
         if colmap is not None:
-            yield "row", cells, colmap, header
+            yield ("row", cells, colmap, header, ln) if with_line else ("row", cells, colmap, header)
         else:
             header = cells
-            yield "header", cells, None, None
+            yield ("header", cells, None, None, ln) if with_line else ("header", cells, None, None)
 
 
 def _table_column(header_cells, name):
@@ -6159,6 +6164,45 @@ def check_parity():
                     msgs.append("%s header says v%s but its last-modifying commit is %r — "
                                 "header stamps are last-MODIFIED markers, checked against git "
                                 "history (pilot D2)" % (doc, dm.group(1), title.strip()[:50]))
+    # ---- audit cycle 3, C6 / C7 / C9 (v0.7.8): three package-repo ratchets ----
+    # Patterns and numbers live in formats.json `parity` - this block adds no
+    # literal of its own, or it would move the count it guards.
+    if os.path.isfile(ch):
+        pz = F["parity"]
+        ctxt = read(ch)
+        heads = [x.start() for x in re.finditer(pz["changelog_entry"], ctxt, re.M)]
+        if heads:
+            top_entry = ctxt[heads[0]:heads[1] if len(heads) > 1 else len(ctxt)]
+            heading = top_entry.split("\n", 1)[0]
+            if re.search(pz["released_mark"], heading) and any(
+                    re.search(pz["proven_pending"], x) for x in re.findall(pz["proven_claim"], top_entry)):
+                msgs.append("CHANGELOG top entry is marked RELEASED while its Proven-against line "
+                            "still says pending - a release is stamped after the platform run it "
+                            "names, not before (audit cycle 3, C6)")
+        ratchet = pz["byte_ratchet"]
+        for doc in sorted(set(matching_docs(pz["byte_ratchet_globs"]) + list(ratchet))):
+            if not os.path.isfile(rp(doc)):
+                continue
+            size = os.path.getsize(rp(doc))
+            if doc not in ratchet:
+                msgs.append("%s (%d bytes) is text agents load and has no entry in "
+                            "parity.byte_ratchet - a new loaded file enters with its byte count "
+                            "named (audit cycle 3, C7)" % (doc, size))
+            elif size > ratchet[doc]:
+                msgs.append("%s is %d bytes, over its ratchet of %d (parity.byte_ratchet) - loaded "
+                            "text does not grow unseen: cut elsewhere in the file, or raise the "
+                            "number in the same commit and say why in the CHANGELOG (audit cycle "
+                            "3, C7)" % (doc, size, ratchet[doc]))
+        for eng, rule in sorted(pz["literal_ratchet"].items()):
+            if not os.path.isfile(rp(eng)):
+                continue
+            lit = re.compile(rule["pattern"])
+            count = sum(1 for ln in read(rp(eng)).split("\n") if lit.search(ln))
+            if count > rule["max"]:
+                msgs.append("%s holds %d lines with an inline pattern literal, over its ratchet of "
+                            "%d (parity.literal_ratchet) - a new pattern goes to formats.json, the "
+                            "single machine home (OBL-PKG-17; audit cycle 3, C9)"
+                            % (eng, count, rule["max"]))
     # ---- registry successor staleness (OBL-PKG-21, audit A5) -----------------
     # An OPEN obligation whose successor names an ALREADY-SHIPPED version is a
     # version stamp pointing backward: the named event happened and did not

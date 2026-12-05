@@ -265,6 +265,9 @@ rm -rf "$FIX143"
 FIXR="$(setup_fixture_repo)"
 gapsR() { mkdir -p "$FIXR/docs"; cat > "$FIXR/docs/GAPS.md"; }
 commitR() { ( cd "$FIXR" && git add -A >/dev/null && git commit -qm "$1 [WOW:publish]" --no-verify ); }
+# v0.7.8: a scenario that replaces the registry wholesale starts from a fresh
+# repository - dropping the last scenario's open rows is itself refused now.
+freshR() { rm -rf "$FIXR"; FIXR="$(setup_fixture_repo)"; }
 rowR() { printf '%s\n| OBL-T-83 | impl_gap | maintainer | %s | audit run | audit lands | ev:commit{abc1234} |\n' "$HDR" "$1"; }
 rowR blocks-new-feature-work | gapsR; commitR "registry"
 rowR advisory | gapsR; commitR "flip, no witness"
@@ -312,6 +315,7 @@ assert_rejects "control: moving to ANOTHER blocking value is not a restore eithe
 # blocks-new-feature-work → blocks-install → advisory → blocks-install laundered the
 # feature freeze: the middle refusal said "restore the cell to blocks-install" and
 # following it ended GREEN with no witness.
+freshR
 { printf '%s\n' "$HDR"
   printf '| OBL-T-86 | impl_gap | maintainer | blocks-new-feature-work | audit run | audit lands | ev:commit{abc1234} |\n'; } | gapsR
 commitR "86 born blocking feature work"
@@ -343,6 +347,7 @@ Wai='effect: advisory→blocks-install 2026-12-03 ev:attest{PO: "install" @2026-
 rowN() { printf '| OBL-T-%s | impl_gap | maintainer | %s | audit run | audit lands | ev:commit{abc1234} %s |\n' "$1" "$2" "$3"; }
 F=blocks-new-feature-work; I=blocks-install; A=advisory
 # valid work — four committed versions, every release witnessed or restored
+freshR
 { printf '%s\n' "$HDR"; rowN 87 $F ""; rowN 88 $F ""; rowN 93 $I ""; } | gapsR; commitR "valid rows born"
 { printf '%s\n' "$HDR"; rowN 87 $I "$Wfi"; rowN 88 $A "$Wfa"; rowN 93 $F ""; } | gapsR; commitR "valid rows step 2"
 { printf '%s\n' "$HDR"; rowN 87 $A "$Wfi $Wia"; rowN 88 $I "$Wfa"; rowN 93 $A ""; } | gapsR; commitR "valid rows step 3"
@@ -433,5 +438,81 @@ case "$( cd "$FIXS" && bash scripts/wow/gates.sh gate-12 --kind feature 2>&1 )" 
   *) echo "  ok   through a linked path the committed rule is found — no 'not committed yet' note (macOS run 2026-12-04)"; PASS=$((PASS+1)) ;;
 esac
 rm -rf "$SYMB"
+
+# ---- OBL-PKG-38 (v0.7.8): the exhaustive MODEL of the effect-witness walk.
+# model-gate-12.py compares a pure model with the real function on every path
+# of one row over up to three registry versions (and a fixed sample of longer
+# ones), enumerates the properties over every path of up to five versions,
+# and compares what breaks them with a pinned table. The walk that ships has
+# known limits; each is pinned here as an expected output, so a change to the
+# walk must change the pin in the same commit. The two v0.7.8 rules (carry,
+# deletion) are also proven against a real repository below.
+MODEL_OUT="$(python3 -B "$WOW_DIR/tests/model-gate-12.py" "$WOW_DIR/gates.py" 2>&1)"
+printf '%s\n' "$MODEL_OUT" | grep -E '^  (ok  |FAIL) '
+PASS=$((PASS + $(printf '%s\n' "$MODEL_OUT" | grep -c '^  ok   ')))
+FAIL=$((FAIL + $(printf '%s\n' "$MODEL_OUT" | grep -c '^  FAIL ')))
+case "$MODEL_OUT" in
+  *"model: done"*) ;;
+  *) echo "  FAIL the GATE-12 model did not run to its end: $(printf '%s\n' "$MODEL_OUT" | tail -1)"; FAIL=$((FAIL+1)) ;;
+esac
+mrow() { printf '%s\n| OBL-T-120 | impl_gap | maintainer | %s | audit run | audit lands | ev:commit{abc1234} |%s\n' "$HDR" "$1" "$2" > "$3/docs/GAPS.md"; }
+mcommit() { ( cd "$1" && git add -A >/dev/null && git commit -qm "$2 [WOW:publish]" --no-verify ); }
+FIXM="$(setup_fixture_repo)"
+mrow blocks-new-feature-work "" "$FIXM"; mcommit "$FIXM" "row born blocking"
+mrow advisory " stray |" "$FIXM"; mcommit "$FIXM" "released, and a stray pipe"
+assert_rejects "model, real repository: the mis-celled version itself is refused as unreadable" "$FIXM" \
+  "schema needs exactly" gate-12 --kind feature
+mrow advisory "" "$FIXM"; mcommit "$FIXM" "pipe removed, no witness"
+assert_rejects "model, real repository: a release made through an unreadable version is refused (audit cycle 3, 6.1; OBL-PKG-38)" "$FIXM" \
+  "OBL-T-120: effect changed blocks-new-feature-work → advisory" gate-12 --kind feature
+rm -rf "$FIXM"
+FIXM="$(setup_fixture_repo)"
+mrow blocks-new-feature-work "" "$FIXM"; mcommit "$FIXM" "row born blocking"
+mrow advisory "" "$FIXM"; mcommit "$FIXM" "released, no witness"
+assert_rejects "model, real repository, control: the same release in one readable step is refused" "$FIXM" \
+  "OBL-T-120: effect changed blocks-new-feature-work → advisory" gate-12 --kind feature
+printf '%s\n' "$HDR" > "$FIXM/docs/GAPS.md"; mcommit "$FIXM" "row deleted"
+assert_rejects "model, real repository: a row deleted after an unwitnessed release is refused for the release, and told to come back" "$FIXM" \
+  "put it back first" gate-12 --kind feature
+mrow blocks-new-feature-work "" "$FIXM"; mcommit "$FIXM" "row back, restored"
+assert_accepts "model, real repository: the row put back at the value it left is clean" "$FIXM" gate-12 --kind fix --ref OBL-T-120
+printf '%s\n' "$HDR" > "$FIXM/docs/GAPS.md"; mcommit "$FIXM" "open blocking row deleted"
+assert_rejects "model, real repository: deleting an open blocking row is refused (OBL-PKG-38)" "$FIXM" \
+  "OBL-T-120: the row is gone from the registry" gate-12 --kind feature
+mrow blocks-new-feature-work "" "$FIXM"
+assert_accepts "model, real repository: the printed remedy works - the row put back, uncommitted, is clean" "$FIXM" gate-12 --kind fix --ref OBL-T-120
+rm -rf "$FIXM"
+FIXM="$(setup_fixture_repo)"
+mrow blocks-new-feature-work "" "$FIXM"; mcommit "$FIXM" "row born blocking"
+mrow blocks-install "" "$FIXM"; mcommit "$FIXM" "first release, no witness"
+mrow advisory "" "$FIXM"; mcommit "$FIXM" "second release, no witness"
+assert_rejects "model, real repository: a row released in two steps is told BOTH notes at once (ADV-R23-04)" "$FIXM" \
+  'ALSO OWED by this row, each with its own citation: `effect: blocks-install→advisory <YYYY-MM-DD>`' gate-12 --kind feature
+mrow advisory "" "$FIXM"
+replace_in_file "$FIXM/docs/GAPS.md" "ev:commit{abc1234} |" 'ev:commit{abc1234} effect: blocks-new-feature-work→blocks-install 2026-12-01 ev:attest{PO: "install only" @2026-12-01} effect: blocks-install→advisory 2026-12-02 ev:attest{PO: "advisory" @2026-12-02} |'
+assert_accepts "model, real repository: every note the refusal printed, written, ends green in one step (ADV-R23-04)" "$FIXM" gate-12 --kind feature
+rm -rf "$FIXM"
+FIXM="$(setup_fixture_repo)"
+mrow blocks-new-feature-work "" "$FIXM"; mcommit "$FIXM" "row born blocking"
+mrow advisory "" "$FIXM"
+printf '| ~~OBL-T-120~~ | impl_gap | maintainer | blocks-new-feature-work | audit run | audit lands | ev:commit{abc1234} |\n' >> "$FIXM/docs/GAPS.md"
+mcommit "$FIXM" "released, and a struck twin at the old value listed after the row"
+assert_rejects "model, real repository: a struck twin listed after the row does not hide the release (ADV-R23-02)" "$FIXM" \
+  "OBL-T-120: effect changed blocks-new-feature-work → advisory" gate-12 --kind feature
+rm -rf "$FIXM"
+FIXM="$(setup_fixture_repo)"
+mrow blocks-new-feature-work "" "$FIXM"; mcommit "$FIXM" "row born blocking"
+: > "$FIXM/docs/GAPS.md"; mcommit "$FIXM" "registry emptied to zero bytes"
+assert_rejects "model, real repository: a registry committed EMPTY deletes its open blocking rows and is refused (ADV-R23-01)" "$FIXM" \
+  "OBL-T-120: the row is gone from the registry" gate-12 --kind feature
+rm -rf "$FIXM"
+FIXM="$(setup_fixture_repo)"
+mrow blocks-new-feature-work "" "$FIXM"; mcommit "$FIXM" "row born blocking"
+replace_in_file "$FIXM/docs/GAPS.md" "| OBL-T-120 |" "| ~~OBL-T-120~~ |"; mcommit "$FIXM" "row struck"
+assert_accepts "model, real repository: a struck row is not graded" "$FIXM" gate-12 --kind feature
+mrow advisory "" "$FIXM"; mcommit "$FIXM" "un-struck, advisory, no witness"
+assert_rejects "model, real repository: a row struck and un-struck advisory is a release from the value it had when open (OBL-PKG-38)" "$FIXM" \
+  "OBL-T-120: effect changed blocks-new-feature-work → advisory" gate-12 --kind feature
+rm -rf "$FIXM"
 
 finish
