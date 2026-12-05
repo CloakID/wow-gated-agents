@@ -65,6 +65,16 @@ PY
   [ $? -eq 0 ] || { echo "  FAIL fixture back-dating did not land (backdate_file on $1)"; FAIL=$((FAIL+1)); return 1; }
 }
 
+# audit cycle 3 §6.12: with an unusable TMPDIR every `mktemp -d` returned
+# nothing, fixtures were written into the checkout and a thousand assertions
+# printed "rejected for the WRONG REASON". Checked once, when a test file starts.
+_wow_tmp_probe="$(mktemp -d 2>/dev/null)" || _wow_tmp_probe=""
+if [ -z "$_wow_tmp_probe" ] || [ ! -d "$_wow_tmp_probe" ]; then
+  echo "  FAIL cannot create a temp directory (TMPDIR=${TMPDIR:-unset}) — no fixture can be built; nothing was tested" >&2
+  exit 2
+fi
+rmdir "$_wow_tmp_probe" 2>/dev/null
+
 setup_fixture_repo() {
   FIX="$(mktemp -d)"
   ( cd "$FIX" \

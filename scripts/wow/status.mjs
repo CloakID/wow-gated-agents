@@ -13,6 +13,7 @@
 
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { join, dirname, isAbsolute, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -48,6 +49,10 @@ const read = (p) => { try { return readFileSync(p, 'utf8'); } catch { return '';
 const lsdir = (p) => { try { return readdirSync(p); } catch { return []; } };
 // formats.json holds python-flavoured named groups; JS wants plain groups.
 const rx = (pat, flags) => new RegExp(String(pat).replace(/\(\?P<\w+>/g, '('), flags);
+// platform/F-109 (v0.7.7): the code-span mask is ONE pattern in formats.json
+// (mention_mask.code_span), shared with gates.py — the private single-backtick
+// copies here read a ``double-backtick`` span's content as live text.
+const maskSpans = (s) => s.replace(new RegExp(F.mention_mask.code_span, 'g'), '');
 const fill = (tpl, vars) => Object.entries(vars)
   .reduce((s, [k, v]) => s.split(`{${k}}`).join(v), tpl);
 // ADV-R9-02 (v0.7.3 R9): `split('|').slice(1,-1)` dropped the LAST cell of a
@@ -119,6 +124,47 @@ function blankIndentedCode(t) {
   return out.join('\n');
 }
 
+// advisor/F-207 (v0.7.7): HANDOFF is OVERWRITTEN at every step, and a rewrite
+// that dropped a section, cut a heading or lost the p0-record lines GATE-6
+// reads was seen by nothing — the only bound was a line count. A structural
+// ADVISORY (reported here, acted on by no gate): every runs_layout.
+// handoff_sections heading present exactly once as a whole line (fence-
+// stripped), and — against the previous git version of the file (HEAD's when
+// the worktree differs, else the one before the last commit touching it) —
+// no `p0-record:` line and no `## ` heading silently gone.
+function handoffStructure(runId, handoff) {
+  const rl = F.runs_layout;
+  const problems = [];
+  if (!handoff) return problems;
+  const headings = (t) => stripFencedBlocks(t).split('\n')
+    .map(l => l.match(new RegExp(rl.handoff_heading_line))).filter(Boolean).map(m => m[1].trim());
+  const now = headings(handoff);
+  for (const sec of rl.handoff_sections) {
+    const n = now.filter(h => h === sec).length;
+    if (n === 0) problems.push(`no '## ${sec}' section`);
+    else if (n > 1) problems.push(`'## ${sec}' appears ${n} times`);
+  }
+  const rel = fill(rl.handoff, { run_id: runId });
+  let prev = git('show', 'HEAD:' + rel), label = 'HEAD';
+  if (!prev || prev === handoff) {
+    const shas = git('log', '-2', '--format=%H', '--', rel).split(/\s+/).filter(Boolean);
+    prev = shas.length === 2 ? git('show', shas[1] + ':' + rel) : '';
+    label = shas.length === 2 ? shas[1].slice(0, 7) : '';
+  }
+  if (prev) {
+    const p0 = F.codebase_frontmatter.p0_record;
+    const recRe = new RegExp(fill(p0.pattern, { area: p0.any_area, values: p0.values.join('|') }), 'gm');
+    const recs = (t) => (stripFencedBlocks(t).match(recRe) || []).map(x => x.trim());
+    const have = new Set(recs(handoff));
+    const lostRecs = recs(prev).filter(x => !have.has(x));
+    if (lostRecs.length) problems.push(`${lostRecs.length} p0-record line(s) present at ${label} are missing: ${lostRecs.slice(0, 3).join('; ')}${lostRecs.length > 3 ? ' …' : ''}`);
+    const haveH = new Set(now);
+    const lostH = headings(prev).filter(h => !haveH.has(h) && !rl.handoff_sections.includes(h));
+    if (lostH.length) problems.push(`heading(s) present at ${label} are gone: ${lostH.slice(0, 4).map(h => '## ' + h).join(', ')}${lostH.length > 4 ? ' …' : ''}`);
+  }
+  return problems;
+}
+
 // v0.7.5 R13b: the `## resume` section and its `clears:` line, located on
 // fence-stripped text; the resume text is the first line that is not the
 // clears line; the LAST clears line wins (HANDOFF is overwritten, and an
@@ -141,14 +187,47 @@ function resumeOf(handoff) {
 // v0.7.5 R13b (ADV-R13-11): a report "opens with ## hand-back" by the same
 // predicate GATE-15 grades — heading on fence-stripped text within the first
 // lines, every required field present — not by the heading occurring anywhere.
-// Delegate reports (FORMATS §14, `handback.delegate_roles`) are counted too.
+// v0.7.7 (advisor/F-210, advisor/F-213, prodsim/F-135): the delegate set is
+// GATE-15's (`_delegate_partition` in gates.py) — a file under the delegate
+// home (`handback.delegate_files`) counts as an agent report when its name
+// carries a listed role (`delegate_role_file` × `delegate_roles`) OR it carries
+// a hand-back heading / near-miss; any other file there is an ORCH record,
+// counted as `ungraded` and named so it is never invisible.
+function globToRe(g) {
+  return new RegExp('^' + g.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*') + '$');
+}
 function handbacksOf(rd) {
   const hb = F.handback;
   const files = lsdir(join(rd, 'reports')).filter(f => f.endsWith('.md')).map(f => join(rd, 'reports', f));
-  for (const f of lsdir(join(rd, 'orch'))) {
-    if (f.endsWith('.md') && hb.delegate_roles.some(r => f.startsWith(r + '-'))) files.push(join(rd, 'orch', f));
-  }
   const head = new RegExp(hb.heading_pattern, 'i');
+  const near = new RegExp(hb.heading_near_miss, 'i');
+  const roleRes = hb.delegate_roles.map(r => globToRe(fill(hb.delegate_role_file, { role: r })));
+  const ungraded = [];
+  for (const g of hb.delegate_files) {
+    // the glob's tail after the run segment (`runs/*/orch/*.md` → dir `orch`, name `*.md`)
+    const tail = g.split('/').slice(2);
+    const name = globToRe(tail.pop());
+    const dir = join(rd, ...tail);
+    for (const f of lsdir(dir)) {
+      if (!name.test(f)) continue;
+      const p = join(dir, f);
+      if (roleRes.some(r => r.test(f))) { files.push(p); continue; }
+      const clean = stripFencedBlocks(read(p)).replace(/<!--[\s\S]*?-->/g, m => m.replace(/[^\n]/g, '')).split('\n');
+      // ADV-R15a-09 (R15b), same rule as gates.py _delegate_partition: the exact
+      // heading claims the file anywhere; a NEAR-MISS claims it only where a
+      // hand-back may open (must_start_within_lines non-blank lines, a leading
+      // front-matter block not counted).
+      const nearAt = clean.findIndex(ln => near.test(ln));
+      let from = 0;
+      if (nearAt > 0 && clean[0].trim() === '---') {
+        const j = clean.findIndex((l, k) => k > 0 && l.trim() === '---');
+        if (j > 0 && j < nearAt) from = j + 1;
+      }
+      const above = nearAt < 0 ? 0 : clean.slice(from, nearAt).filter(l => l.trim()).length;
+      if (clean.some(ln => head.test(ln)) || (nearAt >= 0 && above < hb.must_start_within_lines)) files.push(p);
+      else ungraded.push(f);
+    }
+  }
   const opens = (p) => {
     const lines = stripFencedBlocks(read(p)).split('\n');
     let above = 0, start = -1;
@@ -161,7 +240,7 @@ function handbacksOf(rd) {
     for (let i = start + 1; i < lines.length && !/^#{1,6}\s/.test(lines[i]); i++) body.push(lines[i]);
     return hb.required_fields.every(f => body.some(ln => new RegExp(fill(hb.field_pattern, { name: f }), 'i').test(ln)));
   };
-  return { reports: files.length, withHandback: files.filter(opens).length };
+  return { reports: files.length, withHandback: files.filter(opens).length, ungraded };
 }
 
 function installation() {
@@ -197,7 +276,23 @@ function installation() {
     !existsSync(rp(fill(F.non_vacuity.gate_test_file, { gate: g.toLowerCase() }))));
   const wiringTest = existsSync(rp(F.non_vacuity.install_test_file));
   if (!wiringTest) missing.push('tests/' + F.non_vacuity.install_test_file.split('/').pop());
+  // engine/F-154 (v0.7.7): "modified since install" lived only in the FULL
+  // parity output, which the ORCH is told not to read — the one actor with a
+  // routing duty never saw it. Same comparison as gates.py check_parity
+  // (sha256 of content against install.digest_manifest).
+  let modified = null;
+  if (inst.digest_manifest && existsSync(rp(inst.digest_manifest))) {
+    try {
+      const rec = JSON.parse(read(rp(inst.digest_manifest))).digests || {};
+      modified = [];
+      for (const rel of Object.keys(rec).sort()) {
+        if (!existsSync(rp(rel))) modified.push(rel + ' (missing)');
+        else if (createHash('sha256').update(readFileSync(rp(rel))).digest('hex') !== rec[rel]) modified.push(rel);
+      }
+    } catch { modified = null; }
+  }
   return { present, hooks, hookState, hooksDir: relative(ROOT, dir) || dir, hooksWhy: why,
+           modifiedSinceInstall: modified,
            missing, gates: gateIds.length, untested, wiringTest,
            node: process.version, recovery: F.gate_failure_recovery };
 }
@@ -220,7 +315,9 @@ function requirements() {
     const status = cells.find(c => vocab.includes(c.replace(deco, '').toUpperCase()));
     const s = status ? status.replace(deco, '').toUpperCase() : null;
     if (s) counts[s]++;
-    if (s && schema.evidence_required_for.includes(s) && !evRe.test(line)) uncited++;
+    // platform/F-109 class: a backticked citation is a MENTION here too — the
+    // count said 'cited' for a row GATE-3 refuses as uncited.
+    if (s && schema.evidence_required_for.includes(s) && !evRe.test(maskSpans(line))) uncited++;
     rows.push({ id, status: s });
   }
   return { total: rows.length, counts, uncited, rows };
@@ -304,6 +401,11 @@ function runs() {
     const hLines = handoff ? handoff.split('\n') : [];
     if (hLines.length && hLines[hLines.length - 1] === '') hLines.pop();
     const handoffLines = hLines.length;
+    // prodsim/F-122 (v0.7.7): a line bound alone is met by a 40 KB file of
+    // eleven long lines — the shape the limit exists for. Bytes are bounded
+    // too (runs_layout.handoff_max_bytes), as the hand-back already is
+    // (ADV-R13-02). Still ADVISORY.
+    const handoffBytes = Buffer.byteLength(handoff, 'utf8');
     // prodsim/F-75 (v0.7.3, ADV-4): a document-wide word match made writing
     // ABOUT a status change the count of it — an amendment explaining what
     // AT-3 counts flipped AT-3 to HIT, and quoting prior text (the honesty
@@ -314,11 +416,22 @@ function runs() {
     // spans, which FORMATS sanctions as claims.
     const counts = {};
     for (const v of F.status_vocab.allowed) counts[v] = 0;
+    // engine/F-152 (v0.7.7): AT-3 summed BLOCKED cells, so one park that
+    // cascaded to seven rows read as seven blockers. A blocker is a ROOT:
+    // every BLOCKED(cascade:<src>) contributes its <src> once; a plain
+    // BLOCKED row is its own root. The row count stays in statuses.BLOCKED.
+    const blockedRoots = new Set();
+    const cascadeSrc = new RegExp(F.status_vocab.cascade_source);
+    let blockedSeq = 0;
+    const noteBlocked = (text) => {
+      const c = text.match(cascadeSrc);
+      blockedRoots.add(c ? 'cascade:' + c[1] : 'row:' + (++blockedSeq));
+    };
     {
       let statusIdx = null, headerCells = null;
       const statusCols = F.status_vocab.status_columns.map(c => c.toLowerCase());
       const prefixRe = new RegExp(F.status_vocab.status_prefix, 'i');
-      const stripSpans = (l) => l.replace(/`[^`]*`/g, '');
+      const stripSpans = maskSpans;
       // platform/F-99 (v0.7.5): the '## audit triggers' section RECORDS
       // counts and never states a status — its own AT-3 row ('0 — no
       // BLOCKED rows') was counted as a BLOCKED and derived AT-3 = HIT.
@@ -350,7 +463,10 @@ function runs() {
           for (const cell of scope) {
             const bare = stripSpans(cell);
             for (const v of F.status_vocab.allowed) {
-              if (new RegExp(`\\b${v}\\b`).test(bare)) counts[v] += 1;
+              if (new RegExp(`\\b${v}\\b`).test(bare)) {
+                counts[v] += 1;
+                if (v === 'BLOCKED') noteBlocked(bare);
+              }
             }
           }
           headerCells = cells;
@@ -360,6 +476,7 @@ function runs() {
         if (m) {
           const word = (m[2] || '').toUpperCase();
           if (word in counts) counts[word] += 1;
+          if (word === 'BLOCKED') noteBlocked(stripSpans(line).slice(m.index));
         }
       }
     }
@@ -367,14 +484,24 @@ function runs() {
       s => report && !new RegExp(`^#+\\s*${s}\\b`, 'mi').test(report));
     const ids = {};
     for (const k of ['deviation', 'park', 'verifier_finding', 'plan_defect', 'cannot_validate']) {
-      const all = (report + handoff).match(new RegExp(F.ids[k].replace(/^\^|\$$/g, ''), 'g')) || [];
+      // prodsim/F-115 (v0.7.7): the id tails were `[0-9]{2}` and are read here
+      // with the anchors stripped — CV-…-U4-100/-101/-109 counted as ONE id
+      // (their shared two-digit prefix). The tails are `{2,}` in formats.json
+      // now; greedy, so nothing truncates. prodsim/F-118: a CV id of ANOTHER
+      // run quoted in this run's report is not this run's id — the count is
+      // bound to `CV-<this run>-`, the rule the escrow (gates.py gate_7) uses.
+      let all = (report + handoff).match(new RegExp(F.ids[k].replace(/^\^|\$$/g, ''), 'g')) || [];
+      if (k === 'cannot_validate') all = all.filter(x => x.startsWith(`CV-${d}-`));
       ids[k] = new Set(all).size;
     }
     out.push({
       id: d,
       position: pos ? pos[1].trim().split('\n').filter(Boolean)[0] : '(no position recorded)',
       handoffLines,
-      handoffOverLimit: handoffLines > rl.handoff_max_lines,
+      handoffBytes,
+      handoffOverLimit: handoffLines > rl.handoff_max_lines || handoffBytes > rl.handoff_max_bytes,
+      handoffProblems: handoffStructure(d, handoff),
+      blockedRoots: blockedRoots.size,
       hasPlan: existsSync(rp(fill(F.plan_schema.file, { run_id: d }))),
       // platform/F-97 fix 3 (v0.7.5): review rounds live in a field the deriver reads
       reviews: (read(rp(fill(F.plan_schema.file, { run_id: d }))).match(/^reviews:\s*(\S+)/m) || [])[1] || null,
@@ -414,7 +541,7 @@ function lanes() {
   const citedBy = (path) => {
     const hits = [];
     for (const [i, ln] of registries.split('\n').entries()) {
-      if (ln.replace(/`[^`]*`/g, '').includes('ev:file{' + path)) hits.push(i + 1);
+      if (maskSpans(ln).includes('ev:file{' + path)) hits.push(i + 1);
     }
     return hits;
   };
@@ -563,7 +690,12 @@ function auditTriggers(rs) {
       // reduce printed a bare 0 beside three triggers that said "not derived"
       // — one number, three absences, about one run. Read the recorded value
       // back when the run is archived; derive only from an active run.
-      if (scopeRun.length) value = scopeRun.reduce((a, r) => a + (r.statuses.BLOCKED || 0), 0);
+      // engine/F-152 (v0.7.7): the value is ROOT blockers; the row count is said beside it.
+      if (scopeRun.length) {
+        value = scopeRun.reduce((a, r) => a + (r.blockedRoots || 0), 0);
+        const rowsN = scopeRun.reduce((a, r) => a + (r.statuses.BLOCKED || 0), 0);
+        note = `${value} root blocker(s) across ${rowsN} BLOCKED row(s) — every BLOCKED(cascade:<src>) counts its source once, a plain BLOCKED row counts itself (engine/F-152)`;
+      }
       else if (k in archivedReported) { value = archivedReported[k]; note = 'read back from the ARCHIVED run\'s RUN-REPORT §audit triggers (platform/F-88)'; }
       else { value = null; note = 'not derived — no ACTIVE run; archived runs are not re-derived (F-36, platform/F-88)'; }
     }
@@ -718,6 +850,8 @@ if (i.untested.length) out.push(`  gates with NO negative test (inert-gate risk)
 if (!i.wiringTest) out.push(`  NO wiring test — gate logic is proved, gate wiring is not`);
 out.push(`  hooks in ${i.hooksDir} ${dim('(' + i.hooksWhy + ')')}: ` +
   Object.entries(i.hookState).map(([k, v]) => `${k}=${v}${v === 'FOREIGN' ? ' (a hook exists and it is not ours — a second installer clobbered the WoW hook; run `scripts/wow/gates.sh hooks --install`, it chains; prodsim/F-77)' : v === 'ABSENT' ? ' (no file — a fresh clone? run `scripts/wow/gates.sh hooks --install`)' : ''}`).join('  '));
+if (i.modifiedSinceInstall && i.modifiedSinceInstall.length)
+  out.push(`  ⚠ ${i.modifiedSinceInstall.length} package-owned file(s) modified since install (content digest differs): ${i.modifiedSinceInstall.slice(0, 4).join(', ')}${i.modifiedSinceInstall.length > 4 ? ' …' : ''} — the ORCH routes each: a ${F.feedback.log} row (file it upstream) or restore the file; the next install refuses to overwrite it without --force-package (engine/F-154, engine/F-136)`);
 // platform/F-96 + prodsim/F-103 (v0.7.5): who classifies ORCH bookkeeping is a
 // config choice; the deriver names it so nobody is asked a question by surprise.
 out.push(dim(`  orch_classification: ${(CFG.orch_classification || 'verifier')} — ${(CFG.orch_classification || 'verifier') === 'po' ? 'the PO classifies ORCH amendments\' findings and DEV-ORCH per item' : 'a fresh-context verifier classifies ORCH bookkeeping; the PO may overrule by row at the gate (FORMATS §7)'}`));
@@ -751,14 +885,17 @@ for (const rr of data.runs) {
   out.push(rr.resume !== null ? `    resume: ${rr.resume}  (clears: ${rr.clears === null ? 'UNRECORDED — write clears: <n> under ## resume' : rr.clears})`
                               : `    resume: NO ## resume section in HANDOFF — a fresh ORCH has nowhere to restart from (FORMATS §8, v0.7.5)`);
   if (rr.handbacks.reports) out.push(`    hand-backs: ${rr.handbacks.withHandback}/${rr.handbacks.reports} agent report(s) open with a ## hand-back carrying all four fields (GATE-15 grades the rest)`);
+  if (rr.handbacks.ungraded.length) out.push(`    hand-backs: ${rr.handbacks.ungraded.length} file(s) under orch/ carry no hand-back and are NOT graded as delegate reports: ${rr.handbacks.ungraded.slice(0, 8).join(', ')}${rr.handbacks.ungraded.length > 8 ? ' …' : ''} (an ORCH record needs none; advisor/F-210, prodsim/F-135)`);
   out.push(`    PLAN=${rr.hasPlan ? 'yes' : 'no'}  RUN-REPORT=${rr.hasReport ? 'yes' : 'no'}  ` +
     `reports=${rr.reports}  open constraints=${rr.constraintsOpen}`);
   const idbits = Object.entries(rr.ids).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`);
-  if (idbits.length) out.push(`    ${idbits.join('  ')}`);
+  if (idbits.length) out.push(`    ${idbits.join('  ')}  (distinct ids MENTIONED in RUN-REPORT + HANDOFF — not a count of records; prodsim/F-115)`);
   if (rr.missingReportSections.length)
     out.push(`    RUN-REPORT is missing section(s): ${rr.missingReportSections.join(', ')}`);
   if (rr.handoffOverLimit)
-    out.push(`    HANDOFF is ${rr.handoffLines} lines, over the ${F.runs_layout.handoff_max_lines}-line limit`);
+    out.push(`    HANDOFF is ${rr.handoffLines} lines / ${rr.handoffBytes} bytes, over the ${F.runs_layout.handoff_max_lines}-line / ${F.runs_layout.handoff_max_bytes}-byte limit (advisory; long lines are not a shorter file — prodsim/F-122)`);
+  if (rr.handoffProblems.length)
+    out.push(`    HANDOFF structure: ${rr.handoffProblems.join('; ')} — missing from HANDOFF: if a rewrite dropped it, restore it from git; if it was never written, write it before the next delegation (advisory; advisor/F-207)`);
 }
 if (!data.runs.length) out.push(dim('  none'));
 out.push('');

@@ -1,0 +1,25 @@
+"""Fidelity: model == real loop (candidate and HEAD), exhaustive n<=3, random n=4..6."""
+import sys, random, itertools
+sys.path.insert(0, "<here>")
+from m import *
+gc = load(HERE + "/cand/scripts/wow/gates.py", "gc")
+gh = load(HERE + "/head/gates.py", "gh")
+VER = [(v, ns) for v in "FIA" for ns in NOTESETS]
+n = bad = 0
+def chk(path, wt):
+    global n, bad
+    n += 1
+    rc, rh = real(gc, path, wt), real(gh, path, wt)
+    mc, mh = walk(path, step_cand)[0], walk(path, step_head)[0]
+    if rc != mc or rh != mh:
+        bad += 1
+        if bad < 10: print("MISMATCH", fmt(path), wt, "real cand", rc, "model", mc, "| real head", rh, "model", mh)
+for L in (2, 3):
+    for path in itertools.product(VER, repeat=L):
+        chk(list(path), False)
+        if L == 2 or n % 7 == 0: chk(list(path), True)
+random.seed(21)
+for _ in range(int(sys.argv[1]) if len(sys.argv) > 1 else 40000):
+    L = random.choice((4, 5, 6))
+    chk([random.choice(VER) for _ in range(L)], random.random() < .5)
+print("fidelity: %d paths compared (model vs real loop, candidate and HEAD), %d mismatches" % (n, bad))

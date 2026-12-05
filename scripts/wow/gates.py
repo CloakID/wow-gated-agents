@@ -203,14 +203,75 @@ def modified_in_run(run_id=None):
                          "%s...HEAD" % base).split("\n"):
                 if f.strip():
                     out.add(f.strip())
-        else:
-            shas = [s for s in git("log", "--format=%H", "--grep", run_id).split("\n") if s.strip()]
-            for s in shas:
-                for f in git("-c", "core.quotePath=false", "show", "--no-renames",
-                             "--pretty=format:", "--name-only", s).split("\n"):
-                    if f.strip():
-                        out.add(f.strip())
+        # engine/F-144 (v0.7.7): UNION, not either/or — with HEAD on the run
+        # base the diff above is empty and the run's own commits were invisible
+        # because the ref exists (see _run_commits).
+        # ADV-R15b-01 (R15b): attributed by trailer and bounded to the run's
+        # execution window; with NO plan anchor this caller keeps every
+        # trailer-attributed commit (here seeing more is the strict side — a
+        # modified doc's drift BLOCKS), where GATE-2 keeps none.
+        for s in _run_commits(run_id, unanchored=True):
+            for f in git("-c", "core.quotePath=false", "show", "--no-renames",
+                         "--pretty=format:", "--name-only", s).split("\n"):
+                if f.strip():
+                    out.add(f.strip())
     return out
+
+
+def _run_window_anchor(run_id):
+    """ADV-R15b-01 (v0.7.7 R15b): where this run's EXECUTION starts in git —
+    the oldest commit that put a `signed:` line into the run's PLAN (the G2
+    signature, the anchor GATE-9's iteration binding uses), else the commit
+    that created the PLAN (active or archived path). '' when the PLAN was
+    never committed: the run's commits then cannot be told from its P1/P2
+    bookkeeping and the message source contributes nothing."""
+    if not run_id:
+        return ""
+    paths = _archive_rewrites(fill(F["plan_schema"]["file"], run_id=run_id))
+    for extra in (["-G", F["jira_mapping"]["signoff_line_grep"]], []):
+        shas = [x for x in git("log", "--format=%H", "--no-renames", *(extra + ["--"] + paths)).split("\n")
+                if x.strip()]
+        if shas:
+            return shas[-1]
+    return ""
+
+
+def _run_commits(run_id, unanchored=False):
+    """engine/F-144 (v0.7.7): the run's OWN commits reachable from HEAD — the
+    second source of 'what did this run modify', unioned with the base...HEAD
+    diff by both callers (GATE-2 --close, GATE-5). P3 puts ORCH commits on the
+    run base itself, so base...HEAD alone is empty exactly when the ORCH did
+    its P4 bookkeeping there.
+
+    ADV-R15b-01 (R15b): the first cut of this read EVERY commit whose message
+    named the run, which opened the gate it repaired — the P1 commit that
+    REGISTERS a requirement row under `[T:<run-id>]` discharged the close
+    form's updated-row check, and so did another run's commit that merely
+    mentioned this run in its body. A commit is the run's own work when BOTH
+    hold: (1) ATTRIBUTION — its message carries this run's lane trailer,
+    `[T:<run-id>]` or `[T:<run-id>.T…]`, the run id a whole token
+    (branch_patterns.run_commit_grep; `…-r1` is not `…-r10`), read on
+    mention-masked text like GATE-1 reads it (a backticked trailer is a
+    mention); (2) WINDOW — it is newer than the run's plan anchor
+    (_run_window_anchor): what a run commits before its plan is signed is
+    registration, not execution. With no anchor (the PLAN was never
+    committed) the answer is nothing — unless the caller says seeing MORE is
+    its strict side (`unanchored`, GATE-5's blocking half)."""
+    if not run_id:
+        return []
+    anchor = _run_window_anchor(run_id)
+    if not anchor and not unanchored:
+        return []
+    if re.match(F["ids"]["run"], run_id):
+        pat = fill(F["branch_patterns"]["run_commit_grep"], run_id=run_id)
+    else:
+        # not a well-formed run id: the same trailer shape around the literal
+        pat = fill(F["branch_patterns"]["run_commit_grep"], run_id=re.escape(run_id))
+    out = git("log", "--format=%H", "-E", "--grep", pat, *(["%s..HEAD" % anchor] if anchor else []))
+    rx = re.compile(pat)
+    return [s for s in (x.strip() for x in out.split("\n")) if s
+            and rx.search("\n".join(_mask_inline_code_doc(
+                _strip_fenced_blocks(git("show", "-s", "--format=%B", s)))))]
 
 
 def gate_log_path():
@@ -305,16 +366,13 @@ def gate_1(msgfile):
     # hardest to write. Same mention-vs-claim rule as GATE-3: backticked spans
     # and fenced/indented blocks do not count. A trailer meant to bind is
     # written bare.
-    scan = re.sub(r"`[^`]*`", "", body)
-    scan_lines, fenced = [], False
-    for l in scan.split("\n"):
-        if l.strip().startswith("```"):
-            fenced = not fenced
-            continue
-        if fenced or l.startswith("    "):
-            continue
-        scan_lines.append(l)
-    scan = "\n".join(scan_lines)
+    # platform/F-109 (v0.7.7): this was a PRIVATE copy of the mask (a
+    # single-backtick regex and a ```-only fence toggle), so a double-backtick
+    # mention and a ~~~-fenced example were both counted as trailers. GATE-1
+    # reads through the shared helpers now: fences of either kind are blanked
+    # by their own closer, then code spans of any backtick-run length.
+    scan = "\n".join(l for l in _mask_inline_code_doc(_strip_fenced_blocks(body))
+                     if not l.startswith("    "))
 
     hits = []
     for name, spec in ct["kinds"].items():
@@ -388,8 +446,8 @@ def gate_1(msgfile):
                             "at P1 (`/wow-spec`); do not create one by hand for a run that "
                             "never existed" % value])
         # ADV-R11-02: a MERGE commit's staged set is the merged product — not
-        # authored work — and every ORCH merge in P3 (unit into int, base into
-        # unit after an amendment) and P5 step 0 (main in) commits under the
+        # authored work — and every ORCH merge in P3 (unit into int; the named
+        # merges LANES lists) and P5 step 0 (main in) commits under the
         # bare form. The scope rule is for authored commits.
         git_dir = git("rev-parse", "--git-dir").strip() or ".git"
         merge_head = os.path.join(git_dir if os.path.isabs(git_dir) else rp(git_dir), "MERGE_HEAD")
@@ -546,7 +604,33 @@ def _anchor_slug(heading):
     return re.sub(r"\s", "-", h.strip())
 
 
-def _preflight(paths, staged, line_only=False):
+def _moved_advisories(moved):
+    """prodsim/F-120 (v0.7.7): P5 step 3 promises that an un-repointed
+    citation into an archived run is 'advisory drift' — and the engine printed
+    nothing: the resolver returned the candidate it used and every caller
+    discarded WHICH one, so 259 registry citations passed three publishes
+    with no signal. One advisory line per document (count before sample),
+    never blocking, never counted into AT-4 (ADV-R12-05: AT-4 is line refs),
+    plus ONE aggregate line carrying `subject:` so `sweep --summary` shows it."""
+    by_doc = {}
+    for doc, at, cited, resolved in moved:
+        by_doc.setdefault(doc, []).append((at, cited, resolved))
+    out = []
+    for doc in sorted(by_doc):
+        hits = by_doc[doc]
+        at, cited, resolved = hits[0]
+        out.append("advisory (not blocking): %s holds %d citation(s) that resolve only at their "
+                   "archive/resolved rewrite (first: line %d ev:file{%s} → %s) — re-point them at "
+                   "P5 step 3; the cited path no longer exists (prodsim/F-120)"
+                   % (doc, len(hits), at, cited, resolved))
+    if by_doc:
+        out.append("subject: %d citation(s) in %d document(s) resolve only at the archive/resolved "
+                   "rewrite — advisory drift, re-point at P5 step 3 (prodsim/F-120)"
+                   % (len(moved), len(by_doc)))
+    return out
+
+
+def _preflight(paths, staged, line_only=False, moved=None):
     msgs = []
     bare = re.compile(r"ev:file\{([^}:#]+?)(?:#([^}]+))?\}")
     for p in paths:
@@ -588,6 +672,8 @@ def _preflight(paths, staged, line_only=False):
                 if not target or any(ch in target for ch in "<>…%$*()|") or target == "path":
                     continue
                 resolved = _resolve_target(target, staged)
+                if resolved is not None and resolved != target and moved is not None:
+                    moved.append((p, at, target, resolved))   # prodsim/F-120
                 if resolved is None:
                     msgs.append("%s:%d cites ev:file{%s} — GONE at its cited path and at the "
                                 "archive rewrite (runs/<id>/x → runs/archive/<id>/x); a durable "
@@ -635,26 +721,42 @@ def gate_5(paths=None, staged=False, sweep=False, run_id=None):
                             % (p, lineno, sha))
         return (len(msgs) == 0), msgs + _subject_note("GATE-5", len([p for p in sf
                                                                      if not excluded(p)]))
+    named_msgs, named_notes = [], []
+    moved = []
+    if paths:
+        # prodsim/F-133 + prodsim/F-142 + engine/F-125 (v0.7.7): `gate-5
+        # --paths <archived|missing>` printed `GATE-5 PASS` and no other line.
+        # A named path that is missing is refused, an excluded one is named,
+        # and the subject is stated. (--staged never comes here: a staged
+        # deletion is legitimate and is the index's business.)
+        named = list(paths)
+        paths, named_notes, named_msgs = _named_paths("gate-5", named, _excluded_by)
+        if not sweep or not paths:
+            m = named_msgs + _preflight(paths, False, moved=moved)
+            return (len(m) == 0), m + named_notes + _moved_advisories(moved) + _subject_note("GATE-5", len(paths))
     if not sweep:
-        return (lambda m: (len(m) == 0, m))(_preflight(paths or gated_docs(), False))
+        m = _preflight(gated_docs(), False, moved=moved)
+        return (len(m) == 0), m + _moved_advisories(moved)
 
     docs = paths or gated_docs()
     changed = modified_in_run(run_id)
     hot = [p for p in docs if p in changed]
     cold = [p for p in docs if p not in changed]
-    blocking = _preflight(hot, False)
-    advisory = _preflight(cold, False)
+    blocking = _preflight(hot, False, moved=moved)
+    advisory = _preflight(cold, False, moved=moved)
     # ADV-R12-05 (R12b): AT-4 is "stale file:LINE refs" — the bare/anchored
     # arm's findings are advisory here but never counted into the trigger.
     at4 = len(_preflight(cold, False, line_only=True))
+    blocking = named_msgs + list(blocking)
     msgs = list(blocking)
     for a in advisory:
         msgs.append("advisory (unmodified doc, not blocking — feeds AT-4): %s" % a)
+    msgs.extend(named_notes)
     msgs.append("AT-4 count this sweep: %d stale file:line ref(s) in unmodified docs "
                 "(threshold %s%d)" % (at4,
                                       F["audit_triggers"]["AT-4"]["comparator"],
                                       F["audit_triggers"]["AT-4"]["threshold"]))
-    return (len(blocking) == 0), msgs
+    return (len(blocking) == 0), msgs + _moved_advisories(moved)
 
 
 # --------------------------------------------------------------------------
@@ -806,6 +908,12 @@ def _has_reference(line, skip_first_cell=False):
     return False
 
 
+# platform/F-109 (v0.7.7): ONE code-span pattern for both engines — a run of N
+# backticks closes on the next run of exactly N (CommonMark), so ``a ` b`` is
+# one span and an unpaired run masks nothing.
+_CODE_SPAN = re.compile(F["mention_mask"]["code_span"])
+
+
 def _mask_inline_code(line):
     """PF-a (pilot #2, v0.6.0): a citation inside backticks is a MENTION, not a
     claim. GATE-3 neither flags a backticked template as malformed nor accepts
@@ -813,7 +921,7 @@ def _mask_inline_code(line):
     directions. Only the evidence/reference scans use the masked line; cell and
     status parsing still see the original (backticks there are decoration,
     handled by cell_decoration)."""
-    return re.sub(r"`[^`]*`", "", line)
+    return _CODE_SPAN.sub("", line)
 
 
 def _mask_inline_code_doc(text):
@@ -852,7 +960,11 @@ def _mask_inline_code_doc(text):
     # out: mentions exposed, claims masked, and GATE-3 naming a correct line.
     # The two functions are two implementations of ONE rule; the suite now
     # asserts their patterns agree.
-    return re.sub(r"`[^`]*`", repl, text, flags=re.S).split("\n")
+    # platform/F-109 (v0.7.7): the pattern itself lived here twice (and three
+    # more times in GATE-1 and status.mjs) and read a DOUBLE backtick as an
+    # empty span — the content of a ``…`` span stayed live text. One pattern,
+    # one home (formats.json mention_mask.code_span), pairing runs by length.
+    return _CODE_SPAN.sub(repl, text).split("\n")
 
 
 def _is_separator(line):
@@ -937,6 +1049,126 @@ def _claim_text(t):
                      for ln in _blank_indented_code(_strip_fenced_blocks(t)).split("\n"))
 
 
+def _cv_tail():
+    """engine/F-120 + prodsim/F-115/F-118 (v0.7.7): the part of a cannot-validate
+    id AFTER `CV-<run-id>-` — `[<segment>-]<nn>` — DERIVED from
+    ids.cannot_validate, never restated (the escrow's shorthand resolver used
+    to spell the segment alternation inline, so a new allocator segment or a
+    wider tail would have been a silent narrowing there). Fails loudly when
+    the key stops having the shape the derivation assumes."""
+    key = F["ids"]["cannot_validate"]
+    head = "^CV-%s-" % F["ids"]["run_core"]
+    if not (key.startswith(head) and key.endswith("$")):
+        raise SystemExit("formats.json ids.cannot_validate no longer reads ^CV-{run_core}-<tail>$ "
+                         "— gates.py _cv_tail derives the escrow's run binding from that shape "
+                         "(engine/F-120)")
+    return key[len(head):-1]
+
+
+def _id_cell(cell):
+    """prodsim/F-116 (v0.7.7): the id a table's first cell names, with a list
+    marker (`- `, `* `, `1. `) and bold/italic/code decoration removed."""
+    es = F["escrow"]
+    return re.sub(es["id_cell_marker"], "", cell.strip()).strip(es["id_cell_decoration"])
+
+
+def _is_verify_report(name):
+    """prodsim/F-115 (v0.7.7): one predicate for 'this file is a verify report'
+    — `-verify.md`, `-verify-<n>.md`, `-reverify.md` (escrow.verify_report_name)."""
+    return re.search(F["escrow"]["verify_report_name"], os.path.basename(name)) is not None
+
+
+def _names_id(id_, text):
+    """ADV-R15a-05 (R15b): does `text` name `id_` as a WHOLE token
+    (escrow.id_token)? The escrow bound a registry row to its subject by raw
+    substring — `…-r1` was satisfied by a row about `…-r10`, `.T02` by `.T02b`."""
+    return re.search(fill(F["escrow"]["id_token"], id=re.escape(id_)), text) is not None
+
+
+def _foreign_cv_records(text, this_run):
+    """ADV-R15a-01 (R15b): the cannot-validate ids of OTHER runs that `text` — a
+    report of `this_run` — RECORDS rather than quotes: [(id, how)]. prodsim/F-118
+    exempted every foreign-run id as a mention, so a record written under a
+    mistyped run id (`-r2` for `-r1`) was judged 'at its own run's P5', which
+    never happens. A foreign id is a record HERE when it opens a FORMATS §5
+    block — the id heading a line that is followed by an indented field line
+    (escrow.cv_foreign_record) — or is listed on a hand-back `ids:` line
+    (escrow.cv_record_field: `ids:` is what this report allocates). Read on
+    CLAIM text: a fenced or backticked block is a quotation, as is the id in a
+    sentence, on a one-line bullet or in a table row."""
+    es = F["escrow"]
+    own = re.compile("CV-%s-(?:%s)" % (re.escape(this_run), _cv_tail()))
+    claim = _claim_text(text)
+    out, seen = [], set()
+    for m in re.finditer(F["ids"]["cannot_validate"].strip("^$"), claim):
+        cv = m.group(0)
+        if cv in seen or own.fullmatch(cv):
+            continue
+        seen.add(cv)
+        esc = re.escape(cv)
+        if re.search(fill(es["cv_foreign_record"], id=esc), claim, re.M):
+            out.append((cv, "as a FORMATS §5 block"))
+        elif re.search(fill(es["cv_record_field"], id=esc), claim, re.M):
+            out.append((cv, "on its hand-back `ids:` line"))
+    return out
+
+
+def _foreign_cv_message(src, cv, how, this_run):
+    return ("%s records %s %s under another run's id — this report belongs to run %s, and a "
+            "record written here is this run's claim whatever run id it spells: correct the id "
+            "(CV-%s-<segment>-<nn>) and give it its registry row; to QUOTE another run's record, "
+            "name it in a sentence, a table row or a fenced block (ADV-R15a-01)"
+            % (src, cv, how, this_run, this_run))
+
+
+def _escrow_report_files(run_dir):
+    """ADV-R15a-02 (R15b): every file of the run that GATE-15 grades as an agent
+    report — `handback.files` and the delegate reports among
+    `handback.delegate_files` (_delegate_partition) — as repo-relative paths.
+    The escrow read RUN-REPORT.md and verify-named reports only, while
+    handback.allocator_scope lets an executor's report, a `reports/U<n>-<word>.md`
+    and an `orch/` delegate report carry a CV record: prodsim/F-69 again."""
+    hb = F["handback"]
+    def _under(globs):
+        out = []
+        for g in globs:
+            sub = g.split("*/", 1)[1] if "*/" in g else g
+            d_, _, name_pat = sub.rpartition("/")
+            dd = os.path.join(run_dir, d_) if d_ else run_dir
+            for fn in (sorted(os.listdir(dd)) if os.path.isdir(dd) else []):
+                fp = os.path.join(dd, fn)
+                if fnmatch.fnmatch(fn, name_pat) and os.path.isfile(fp):
+                    out.append(os.path.relpath(fp, ROOT))
+        return out
+    graded, _ungraded = _delegate_partition(hb, _under(hb["delegate_files"]))
+    return _under(hb["files"]) + graded
+
+
+def _proof_paths(proof, rel_doc=None):
+    """prodsim/F-128 + F-134 (v0.7.7): the path tokens of a non-vacuity proof
+    that RESOLVE — through the shared resolver (_resolve_target: cited path,
+    then the archive / debug-resolved rewrite), from the repository root.
+    GATE-4 and GATE-13 both tested `os.path.exists(rp(token))`, so archiving a
+    cited earlier run (P5 step 3) or moving a cited debug record to resolved/
+    (LANES) turned an unedited, previously green report red while GATE-5
+    accepted the same path. Returns (resolving tokens, hint): the hint names
+    the run-relative spelling when a token exists under the citing document's
+    own run directory (the base was stated nowhere — F-134)."""
+    toks = re.findall(F["non_vacuity"]["proof_path_hint"], proof)
+    cited = [t for t in toks if _resolve_target(t) is not None]
+    hint = ""
+    if not cited and rel_doc:
+        parts = rel_doc.replace(os.sep, "/").split("/")
+        runs = P["runs_dir"].rstrip("/")
+        if len(parts) > 2 and parts[0] == runs:
+            run_dir = "/".join(parts[:3] if parts[1] == os.path.basename(
+                F["runs_layout"]["archive_dir"]) and len(parts) > 3 else parts[:2])
+            near = [t for t in toks if os.path.exists(rp(run_dir, t))]
+            if near:
+                hint = " (it exists at %s/%s: write that)" % (run_dir, near[0])
+    return cited, hint
+
+
 def _subject_note(gate_id, n):
     """prodsim/F-70 fix 2 (v0.7.3): a PASS states its subject count, and zero
     says vacuous — '6/6 passed' over an empty set survived two wave
@@ -981,6 +1213,13 @@ def gate_3(paths=None, run_id=None):
     # does not apply to it; F-36 keeps every OTHER archived run out).
     run_docs = set()
     msgs, notes = [], []
+    if paths:
+        # prodsim/F-133 + prodsim/F-142 + engine/F-125 (v0.7.7): a NAMED path
+        # that is excluded or missing was dropped unnamed and the gate passed
+        # on what was left (or on zero).
+        targets, named_notes, refusals = _named_paths("gate-3", paths, _excluded_by)
+        notes.extend(named_notes)
+        msgs.extend(refusals)
     if run_id:
         rdir = rp(P["runs_dir"], run_id)
         archived = False
@@ -1378,22 +1617,32 @@ def _req_rows_touched(run_id):
     lines. 'A row exists' is not what GATE-2 asks for — it asks for an updated
     row, and a row untouched since a previous milestone is the failure case."""
     schema = F["requirements_row_schema"]
-    req_pat = _req_id_pattern().strip("^$")
     diffs = []
     base = fill(F["branch_patterns"]["base_ref"], run_id=run_id) if run_id else None
     if base and git("rev-parse", "--verify", "--quiet", base).strip():
         diffs.append(git("diff", "-U0", "%s...HEAD" % base, "--", schema["file"]))
-    elif run_id:
-        for s in [x for x in git("log", "--format=%H", "--grep", run_id).split("\n") if x.strip()]:
-            diffs.append(git("show", "-U0", "--pretty=format:", s, "--", schema["file"]))
+    # engine/F-144 (v0.7.7): the run's own commits are ALWAYS read, not only
+    # when the base ref is missing — with HEAD = wow/<run>/base (the ORCH
+    # commits there, P3) base...HEAD is empty and a committed row update was
+    # reported "never updated in run"; the only green path was running the
+    # gate on an uncommitted edit.
+    for s in _run_commits(run_id):
+        diffs.append(git("show", "-U0", "--pretty=format:", s, "--", schema["file"]))
     diffs.append(git("diff", "-U0", "HEAD", "--", schema["file"]))
     diffs.append(git("diff", "-U0", "--cached", "HEAD", "--", schema["file"]))
+    # frisbii/F-15 (v0.7.7): the discharge set was every id-shaped token on
+    # ANY added line — `REQ-058 | … does not cover `REQ-043` <!-- nor
+    # REQ-0441 -->` discharged REQ-043 and (by substring) REQ-044. An updated
+    # row is an added line that PARSES AS that id's row (the same row regex
+    # _req_rows reads the registry with); a mention is not a claim.
+    row_re = _req_row_re()
     touched = set()
     for d in diffs:
         for line in d.split("\n"):
             if line.startswith("+") and not line.startswith("+++"):
-                for m in re.finditer(req_pat, line):
-                    touched.add(m.group(0))
+                m = row_re.match(line[1:])
+                if m:
+                    touched.add(m.group("req"))
     return touched
 
 
@@ -1563,26 +1812,61 @@ def gate_2(run_id=None, spec=None, close=False):
         msgs.append("consistency form: updated-row check binds at phase close "
                     "(gate-2 --close, at G4/P4) — F-09")
         return True, msgs
+    # DEV-R15-01 (R15b): the close form reports EVERY close refusal, not the
+    # first — the walk refusal sat behind "never updated in run" (always red
+    # mid-run), so neither the operator nor install.sh --check's old-engine /
+    # new-engine comparison could see it until the row was updated.
+    close_fails = []
     if named and run_id and schema.get("must_be_updated_in_run"):
         touched = _req_rows_touched(run_id)
         stale = sorted(r for r in named if r not in touched)
         if stale:
-            return False, msgs + [
+            # ADV-R15b-01 (R15b): say what counts, so the refusal is actionable
+            # for a row the run itself registered at P1.
+            anchor = _run_window_anchor(run_id)
+            how = ("counted: the working tree, %s...HEAD, and this run's commits (trailer "
+                   "`[T:%s]` / `[T:%s.T…]`) made after its plan anchor %s — a row the run "
+                   "REGISTERED at P1, before the plan, is a row that exists, and another "
+                   "run's commit is not this run's update (ADV-R15b-01)"
+                   % (fill(F["branch_patterns"]["base_ref"], run_id=run_id), run_id, run_id,
+                      anchor[:7])) if anchor else \
+                  ("counted: the working tree and %s...HEAD only — %s has no commit, so the "
+                   "run's own commits cannot be bounded to its execution; commit the plan "
+                   "(ADV-R15b-01)"
+                   % (fill(F["branch_patterns"]["base_ref"], run_id=run_id),
+                      fill(F["plan_schema"]["file"], run_id=run_id)))
+            close_fails.append(
                 "REQ row(s) never updated in run %s — GATE-2 requires an updated technical-status "
-                "row at phase close, not merely a row that exists: %s" % (run_id, ", ".join(stale))]
-        msgs.append("%d row(s) updated in this run" % len(touched & named))
+                "row at phase close, not merely a row that exists: %s — %s"
+                % (run_id, ", ".join(stale), how))
+        else:
+            msgs.append("%d row(s) updated in this run" % len(touched & named))
     # prodsim/F-86 (v0.7.4, moved here in R11b — ADV-R11-04/DEV-R11-04): the
     # walk artifact is a CLOSE-form requirement; demanding it from gate-10 at
     # P4 step 1 refused the gate before step 2 had written it, F-77's own
     # ordering class one phase earlier.
     if run_id:
-        walk = _walk_check(run_id)
-        if walk:
-            return False, msgs + walk
-        items = _walk_items(run_id) or []
-        msgs.append("walk: %d/%d RUN-REPORT item(s) classified in %s"
-                    % (len(items), len(items), fill(F["runs_layout"]["walk"], run_id=run_id))
-                    if items else "walk: 0 failed/blocked/parked/defect items — no walk artifact owed")
+        walk, stats = _walk_check(run_id)
+        if walk or close_fails:
+            return False, msgs + close_fails + walk
+        # prodsim/F-127 + engine/F-132 (v0.7.7): the numerator is COUNTED —
+        # it was len(items) on both sides, a sentence the gate never checked.
+        if stats and stats["enrolled"]:
+            # DEV-R15-02 (R15b): the line says WHOSE classes these are — it
+            # read "classified" over proposals no PO had seen.
+            if stats["archived"]:
+                who = (" — ARCHIVED run: class cells are reported, not re-graded "
+                       "(prodsim/F-127)")
+            elif stats.get("po_rows"):
+                who = (" — %d PO-tier row(s), each carrying the PO's decision in its overrule "
+                       "cell; the other classes stand as proposed (DEV-R15-02)" % stats["po_rows"])
+            else:
+                who = (" — no row is marked PO-tier: the classes are the preparer's/ORCH's "
+                       "proposals and no PO decision is recorded in this walk (DEV-R15-02)")
+            msgs.append("walk: %d/%d RUN-REPORT item(s) classified in %s%s"
+                        % (stats["classified"], stats["enrolled"], stats["walk"], who))
+        else:
+            msgs.append("walk: 0 failed/blocked/parked/defect items — no walk artifact owed")
     return True, msgs
 
 
@@ -1631,12 +1915,14 @@ def gate_4(run_id=None):
                     for proof in proofs:
                         if re.search(F["evidence"]["any"], proof):
                             continue
-                        cited = [t for t in re.findall(nv["proof_path_hint"], proof)
-                                 if os.path.exists(rp(t))]
+                        cited, hint = _proof_paths(proof, rel)
                         if not cited:
                             msgs.append("%s non-vacuity proof cites nothing runnable: '%s' — a "
-                                        "proof names an ev: citation or an existing file"
-                                        % (rel, proof.strip()))
+                                        "proof names an ev: citation or an existing file; paths "
+                                        "were tried from the REPOSITORY ROOT (proof paths are "
+                                        "repo-root-relative, like ev:file targets) and at the "
+                                        "archive/resolved rewrite%s (prodsim/F-134, prodsim/F-128)"
+                                        % (rel, proof.strip(), hint))
     return (len(msgs) == 0), msgs + notes + _subject_note("GATE-4", inv_total)
 
 
@@ -1926,10 +2212,201 @@ def _gap_rows():
     return rows, problems
 
 
+def _gap_effects(text):
+    """{plain id: (effect value, open?)} of every readable registry row in
+    `text` — the minimum of _gap_rows a historical version is compared on."""
+    gr = F["gap_row"]
+    out = {}
+    for ln in text.split("\n"):
+        if not re.match(gr["row_start"], ln):
+            continue
+        cells = _cells(ln)
+        if len(cells) != len(gr["columns"]):
+            continue
+        row = dict(zip(gr["columns"], cells))
+        m = re.match(gr["effect_cell"], row["effect"].strip())
+        if m:
+            out[row["id"].strip().strip("~")] = (
+                m.group(1), not re.match(gr["discharged_id"], row["id"].strip()), ln)
+    return out
+
+
+def _unwitnessed_effect_releases():
+    """prodsim/F-143 (v0.7.7) — the check FORMATS §12 has described in the
+    present tense since OBL-PKG-16 and the engine never had: an OPEN row's
+    effect cell edited from a blocking value to anything else released the
+    block with no strike, no discharge and no record, and GATE-12 read the
+    new cell as the truth.
+
+    [What follows is the FIRST form of the check, kept as history: its "two
+    steps only" and the R15b "LATEST release" below were superseded in R15b,
+    R16b and R17b — the rule in force is the per-change one stated in the loop
+    over rows (ADV-R19-02).]
+
+    The smallest honest witness: the registry's last two steps in git are
+    read — the version before the last commit that touched the file → HEAD's
+    version → the worktree — and a row that is open now, was open before the
+    step, and whose effect left `gap_row.witnessed_from` in that step must
+    carry, in the row AS IT STANDS, the note `effect: <old>→<new> <date>`
+    (gap_row.effect_witness) and a well-formed ev: citation. Limits, stated:
+    two steps only (a release followed by a LATER registry commit is
+    forgiven — the F-71 latest-modification limit, and it keeps an upgrade
+    from re-grading old history); a TIGHTENING (advisory → blocking) needs
+    no witness; an untracked registry has no prior version and is not
+    graded."""
+    # ADV-R15b-04 (R15b): the two-step read above was reset by ANY later
+    # commit to the registry (a trailing newline forgave the release — and the
+    # registry is appended to constantly), and on a shallow clone it compared
+    # nothing and said nothing. Now: (1) every registry version since the
+    # commit that brought this rule into the repo (the oldest commit whose
+    # formats.json gained gap_row.effect_witness_rule_marker — history older
+    # than the rule is not re-graded; capped at effect_witness_depth registry
+    # commits) is walked oldest → newest, and a row's LATEST release from a
+    # witnessed_from value must be witnessed in the row as it stands, however
+    # many unrelated commits followed; (2) the citation must FOLLOW the note
+    # in the same cell — the row's pre-existing evidence citation is not the
+    # ruling's; (3) what could not be checked is returned as notes and
+    # printed on the PASS line. Returns (refusals, notes).
+    # ADV-R16-01 + ADV-R16-05 (R16b): two defects of that walk. (1) It kept a
+    # row's latest release and never dropped it, so a flip that was committed
+    # and then RESTORED — the remedy the refusal itself prints — was refused
+    # for ever, for every kind. A release is OUTSTANDING only while the row is
+    # away from the value it left: any later version (HEAD and the worktree
+    # included) in which the row carries that value again cancels it. (2) The
+    # start of the walk moved with commit timing: with the rule installed but
+    # not committed (and in the installer's preview clone) there was no anchor
+    # and the registry's whole history — flips made before the rule existed —
+    # was graded, then un-graded by the upgrade commit. The start is now ONE
+    # rule, the same on both sides of that commit: the BASELINE is the
+    # registry as committed just before the rule arrived — the parent of the
+    # oldest commit in which formats.json gained the rule marker, and HEAD
+    # when no commit carries it yet (HEAD is exactly the commit that parent
+    # will be). Versions graded: baseline → every later registry commit →
+    # the worktree. What the registry said before the baseline is not read.
+    gr = F["gap_row"]
+    rel = gr["file"]
+    cur_txt = read(rp(rel))
+    notes = []
+    skip = "effect-witness check %s (prodsim/F-143, ADV-R15b-04)"
+    head_txt = git("show", "HEAD:" + rel)
+    if not head_txt:
+        return [], [skip % ("NOT RUN: %s has no committed version — there is no earlier state "
+                            "to compare an open row's effect with" % rel)]
+    # macOS run 2026-12-04: `git rev-parse --show-toplevel` resolves symlinks
+    # and __file__ does not (a temp dir under /var → /private/var; any repo
+    # reached through a linked path), so the relative path left the repo, the
+    # marker commit was never found and committed releases were not graded.
+    fmt_rel = os.path.relpath(os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                            "formats.json")), os.path.realpath(ROOT))
+    since = [x for x in git("log", "--format=%H", "-S", gr["effect_witness_rule_marker"],
+                            "--", fmt_rel).split("\n") if x.strip()]
+    shallow = git("rev-parse", "--is-shallow-repository").strip() == "true"
+    if since:
+        # the rule's commit itself is graded (a flip made IN the upgrade commit
+        # is a flip made under the rule); a root commit has no parent and the
+        # baseline is then the empty registry
+        base_ref = "%s~1" % since[-1]
+        has_parent = bool(git("rev-parse", "--verify", "-q", base_ref + "^{commit}").strip())
+        rng = ["%s..HEAD" % base_ref] if has_parent else ["HEAD"]
+        shas = [x for x in git("log", "--format=%H", *(rng + ["--", rel])).split("\n") if x.strip()]
+    else:
+        base_ref, has_parent, shas = "HEAD", True, []
+    depth = gr["effect_witness_depth"]
+    if len(shas) > depth:
+        notes.append(skip % ("INCOMPLETE: only the newest %d of %d registry commits were read "
+                             "— an unwitnessed release older than that is not seen"
+                             % (depth, len(shas))))
+        shas = shas[:depth]
+        base_ref, has_parent = "%s~1" % shas[-1], True
+    if not since and not shallow:
+        notes.append(skip % ("compared the worktree with HEAD only: this rule is installed but "
+                             "not committed yet (%s carries it in no commit) — the registry as "
+                             "committed BEFORE the rule is the baseline and is not graded, now "
+                             "or after the upgrade commit (ADV-R16-05)" % fmt_rel))
+    if shallow:
+        notes.append(skip % ("INCOMPLETE: this is a SHALLOW clone — %d registry commit(s) "
+                             "visible; an effect cell edited in history this clone does not "
+                             "hold is not seen. Run GATE-12 on a full clone (`git fetch "
+                             "--unshallow`) before relying on this PASS" % len(shas)))
+    shas.reverse()                                    # oldest → newest
+    base_txt = git("show", "%s:%s" % (base_ref, rel)) if has_parent else ""
+    base_lbl = "HEAD" if not since else ("%s~1" % base_ref[:7] if has_parent else
+                                         "the repository's first commit")
+    versions = [(base_lbl, _gap_effects(base_txt))]
+    for s in shas:
+        versions.append((s[:7], _gap_effects(git("show", "%s:%s" % (s, rel)))))
+    after = _gap_effects(cur_txt)
+    if head_txt != cur_txt:
+        if shas:                                      # the newest commit read IS HEAD's version
+            versions[-1] = ("HEAD", versions[-1][1])
+        versions.append(("worktree", after))
+    out = []
+    for rid, (_eff_now, is_open, line) in sorted(after.items()):
+        if not is_open:
+            continue
+        # ADV-R17-01 + ADV-R18-01 (R17b). The walk kept ONE release per row —
+        # the latest pair (R16b), then the earliest origin (first R17b draft) —
+        # and each choice laundered the releases it did not keep:
+        # blocks-new-feature-work → blocks-install → advisory → blocks-install
+        # ended green under the first, and under the second one witnessed
+        # release covered a later tighten-and-release for ever. The rule is now
+        # the one FORMATS §12 states, per change, on the path the row took:
+        #   - every step that LEAVES a witnessed_from value is a release and is
+        #     kept, in order (a step off any other value is free and not kept);
+        #   - a step that brings the row BACK to a blocking value it left drops
+        #     that release and every release after it — the restore, and the
+        #     only thing that cancels a release (ADV-R16-01);
+        #   - each release still kept owes ITS OWN note `effect: <old>→<new>
+        #     <date>` + citation in the row AS IT STANDS (unchanged) — so the
+        #     note of an earlier ruling stays in the row beside the next one
+        #     (ADV-R18-03; an identical earlier note still satisfies an
+        #     identical later release — OBL-PKG-38).
+        # The first unwitnessed release is the one named.
+        kept = []                                    # [(old, new, base label)]
+        for (base, before), (_lbl, then) in zip(versions, versions[1:]):
+            if rid not in before or rid not in then:
+                continue
+            old_eff, was_open, _l = before[rid]
+            eff = then[rid][0]
+            if old_eff == eff:
+                continue
+            back = next((i for i, r in enumerate(kept) if r[0] == eff), None)
+            if back is not None:
+                del kept[back:]                      # back at a value it left
+            elif was_open and old_eff in gr["witnessed_from"]:
+                kept.append((old_eff, eff, base))
+
+        claim = _mask_inline_code(line)
+
+        def _noted(a, b):
+            note = re.search(fill(gr["effect_witness"], old=re.escape(a),
+                                  new=re.escape(b)), claim)
+            return bool(note and _has_evidence(claim[note.end():].split("|")[0]))
+        owed = next((r for r in kept if not _noted(r[0], r[1])), None)
+        if owed is None:
+            continue
+        old_eff, eff, base = owed
+        out.append("%s row %s: effect changed %s → %s since %s without a witness — an "
+                   "open row's block is released by discharging the row (strike the id, "
+                   "cite the discharge), not by editing its effect cell. If the PO did "
+                   "re-classify it, say so IN THE ROW, in plain text (a backticked note is a "
+                   "mention): `effect: %s→%s <YYYY-MM-DD>` followed, "
+                   "in the same cell, by the ev: citation of the ruling (ev:attest{…}; each "
+                   "release owes its own note when the row moved in steps) — the "
+                   "row's own evidence citation is not the ruling's, and a later commit to "
+                   "the registry does not forgive the release; otherwise restore the "
+                   "cell to %s — a restored row is clean again (prodsim/F-143, OBL-PKG-16, "
+                   "ADV-R15b-04, ADV-R16-01, ADV-R17-01, ADV-R18-01)"
+                   % (rel, rid, old_eff, eff, base, old_eff, eff, old_eff))
+    return out, notes
+
+
 def gate_12(kind=None, ref=None):
     """Refuse /wow-spec for a NEW FEATURE while a blocks-new-feature-work
-    obligation is open. Audit/fix/probe specs are the discharge paths and must
-    reference the open obligation they discharge."""
+    obligation is open. Audit/fix/probe specs are exempt from the block when
+    they reference an open blocking obligation — a reference is not a
+    discharge: the row stays open until its own discharge condition is met
+    (engine/F-129)."""
     gr = F["gap_row"]
     kind = kind or "feature"
     if kind not in gr["spec_kinds"]:
@@ -1942,7 +2419,11 @@ def gate_12(kind=None, ref=None):
                                   "(an empty table is a valid registry), and that is not a pass"]
     if problems:
         return False, problems
-    sub = _subject_note("GATE-12", len(rows))   # platform/F-83 (v0.7.5)
+    released, wnotes = _unwitnessed_effect_releases()
+    if released:
+        return False, released + wnotes
+    # ADV-R15b-04: what the witness check could not read rides every verdict
+    sub = wnotes + _subject_note("GATE-12", len(rows))   # platform/F-83 (v0.7.5)
     blocking = [r for r in rows if r["open"] and r["effect_value"] == "blocks-new-feature-work"]
     if not blocking:
         return True, ["no open blocks-new-feature-work obligation (%d open row(s) total)"
@@ -1960,9 +2441,15 @@ def gate_12(kind=None, ref=None):
         # spec's proof points at the DEFECT RECORD it repairs instead.
         return _remediation_ref_ok(ref)
     if not ref or ref not in ids:
-        return False, ["--kind %s is exempt only when it references the open obligation it "
-                       "discharges: pass --ref with one of %s" % (kind, ", ".join(ids))]
-    return True, ["%s spec discharging %s — exemption applies" % (kind, ref)]
+        return False, ["--kind %s is exempt only when it references an open blocking "
+                       "obligation: pass --ref with one of %s (engine/F-129)"
+                       % (kind, ", ".join(ids))]
+    # engine/F-129 + advisor/F-214 (v0.7.7): this line said the spec was
+    # "discharging" the obligation — pasted into a spec header as evidence it
+    # read as the blocker being gone, and for a probe it was never true.
+    return True, ["%s spec references open obligation %s — exempt from the block; the "
+                  "obligation stays open until its own discharge condition is met "
+                  "(engine/F-129)" % (kind, ref)] + sub
 
 
 def _remediation_ref_ok(ref):
@@ -2005,11 +2492,13 @@ def _signed_frozen_rows(plan_rel):
     carried at its signing commit, keyed by task id → (verify, nonvac, action).
     None when the plan is unsigned or the signature is not yet committed (an
     uncommitted signature freezes nothing)."""
-    head = "\n".join((read(rp(plan_rel)) or "").split("\n")[:F["jira_mapping"]["header_lines"]])
-    signed = re.search(F["jira_mapping"]["signoff_record"], head, re.M)
+    # v0.7.7 (engine/F-123 family): every record is read and the freeze is
+    # anchored on the OLDEST one's commit — a second `signed:` line listed
+    # first must not re-freeze rows amended since G2.
+    signed = _signed_records(read(rp(plan_rel)))
     if not signed:
         return None
-    intro = git("log", "--format=%H", "-1", "-S", signed.group(0), "--", plan_rel).strip()
+    intro = _record_baseline(plan_rel, signed)
     signed_txt = git("show", "%s:%s" % (intro, plan_rel)) if intro else ""
     if not signed_txt:
         return None
@@ -2025,6 +2514,21 @@ def _signed_frozen_rows(plan_rel):
     finally:
         os.unlink(tf.name)
     return frozen
+
+
+def _marker_tail(t):
+    """advisor/F-204 (v0.7.7): the text a task row writes AFTER its `lint-ok:`
+    marker(s) — in the Action, Verify or Non-vacuity cell, the same three
+    cells for GATE-8 and GATE-13 (they used to read different ones). The
+    marker exempts what this text NAMES: a path token or id (GATE-8), an
+    idiom key (GATE-13). It no longer exempts the row."""
+    marker = F["verify_lint"]["accept_marker"]
+    out = []
+    for k in ("action", "verify", "nonvac"):
+        c = t.get(k) or ""
+        if marker in c:
+            out.append(c[c.index(marker) + len(marker):])
+    return " ".join(out)
 
 
 def gate_13(run_id=None):
@@ -2051,8 +2555,7 @@ def gate_13(run_id=None):
     plan_rel = fill(ps["file"], run_id=run_id)
     if not os.path.isfile(rp(plan_rel)):
         return False, ["no %s — GATE-13 has nothing to check, and that is not a pass" % plan_rel]
-    head = "\n".join((read(rp(plan_rel)) or "").split("\n")[:F["jira_mapping"]["header_lines"]])
-    signed = re.search(F["jira_mapping"]["signoff_record"], head, re.M)
+    signed = _signed_records(read(rp(plan_rel)))
     # prodsim/F-107 (v0.7.5): a signed plan was skipped WHOLE — but P3 step
     # 10 lets a mid-run amendment add or change task rows, and those rows were
     # never at G2, so no lint ever read them (eight amendments, four inert
@@ -2109,16 +2612,25 @@ def gate_13(run_id=None):
                     msgs.append("task %s has an empty %s cell — name the plausible wrong answer "
                                 "its Verify rejects, or mark it %s" % (t["id"], nv_name, exempt))
                 elif nv != exempt:
-                    if not (re.search(F["evidence"]["any"], nv)
-                            or any(os.path.exists(rp(x))
-                                   for x in re.findall(F["non_vacuity"]["proof_path_hint"], nv))):
+                    if not (re.search(F["evidence"]["any"], nv) or _proof_paths(nv)[0]):
+                        # prodsim/F-128 (v0.7.7): the shared resolver, as in gate-4.
                         msgs.append("task %s %s cell cites nothing runnable: '%s' — a proof "
-                                    "names an ev: citation or an existing file (gate-4's rule)"
+                                    "names an ev: citation or an existing file (gate-4's rule; "
+                                    "paths are repo-root-relative and are also tried at the "
+                                    "archive/resolved rewrite, prodsim/F-134, prodsim/F-128)"
                                     % (t["id"], nv_name, nv[:60]))
-            marker_ok = vl["accept_marker"] in nv or vl["accept_marker"] in ver
+            # advisor/F-204 (v0.7.7): the marker accepts the idiom it NAMES
+            # (`lint-ok: <idiom-key> — <reason>`), not every idiom of the cell.
+            marker_tail = _marker_tail(t)
+            has_marker = vl["accept_marker"] in " ".join(
+                (t.get(k) or "") for k in ("action", "verify", "nonvac"))
             for idiom, pat in vl["idioms"].items():
                 if idiom.startswith("$"):
                     continue
+                marker_ok = idiom in marker_tail
+                unnamed = (" — the row carries '%s' and does not name this idiom's key after it: "
+                           "the marker accepts only the idiom it names (advisor/F-204)"
+                           % vl["accept_marker"]) if has_marker else ""
                 if re.search(pat, ver) and not marker_ok:
                     if idiom == "credential-default-expansion":
                         # platform/F-69 (v0.7.3): not vacuity — disclosure. A
@@ -2129,13 +2641,14 @@ def gate_13(run_id=None):
                                     "default-substitution form reaching echo/printf: %r — when "
                                     "the variable IS set this prints its value into a committed, "
                                     "gate-swept document. Safe forms: ${V+word} or ${#V}. Or "
-                                    "accept deliberately and visibly with '%s <reason>' "
-                                    "(platform/F-69)" % (t["id"], ver[:60], vl["accept_marker"]))
+                                    "accept deliberately and visibly with '%s %s — <reason>' "
+                                    "(platform/F-69)%s"
+                                    % (t["id"], ver[:60], vl["accept_marker"], idiom, unnamed))
                         continue
                     msgs.append("task %s Verify matches inert idiom '%s' (each of these shipped "
-                                "a real vacuous check in pilot #1): %r — fix it, or accept it "
-                                "deliberately and visibly with '%s <reason>'"
-                                % (t["id"], idiom, ver[:60], vl["accept_marker"]))
+                                "a real vacuous check in pilot #1): %r — fix it, or accept THIS "
+                                "idiom deliberately and visibly with '%s %s — <reason>' (F-9)%s"
+                                % (t["id"], idiom, ver[:60], vl["accept_marker"], idiom, unnamed))
     n = sum(len(u["tasks"]) for u in plan["units"])
     if amended_only is not None:
         note = ["plan is signed — rows signed at G2 are frozen; %d row(s) added or changed "
@@ -2153,6 +2666,37 @@ def gate_13(run_id=None):
 # --------------------------------------------------------------------------
 # GATE-14 — personal data in staged run evidence (frisbii PII composition)
 # --------------------------------------------------------------------------
+def _pii_field_hit(ps, pats, line):
+    """The first personal-data field POPULATED on this line, or None.
+
+    platform/F-108 + engine/F-158 (v0.7.7): the scan was a bare substring
+    match on the key and looked at nothing of the value, so `unzip: yes`,
+    `MIMIR_ADDRESS: ${{ vars.X }}`, `ip_address: 10.0.0.1` and a scratch
+    committer on a reserved domain were all refused as third-party data, and
+    the only exit was the FILE-wide marker — which stops the scan for every
+    other line of the file. The gate stays a heuristic that errs toward
+    catching: long field names keep the substring match (it is what catches
+    `billing_address`, `emailAddress`, `telephone`); only
+      - a SHORT name (pii_scan.segment_start_fields) sitting inside a
+        lowercase word (`unzip`, `gzip`, `adobe`) is not a key, and
+      - a value that cannot be personal data (pii_scan.value_exemptions: a
+        variable/template reference, an address on a reserved TLD, a network
+        address in an `address` field) is not a populated field."""
+    for fld, pat in pats:
+        for m in pat.finditer(line):
+            s = m.start(1)
+            if fld in ps["segment_start_fields"] and s > 0 \
+                    and re.match(ps["inside_lowercase_word"], line[s - 1:s + 1]):
+                continue
+            vm = re.match(ps["value_token"], line[m.end() - 1:])
+            token = vm.group(0) if vm else ""
+            if any((ex["fields"] == "*" or fld in ex["fields"])
+                   and re.search(ex["pattern"], token) for ex in ps["value_exemptions"]):
+                continue
+            return fld
+    return None
+
+
 def gate_14(paths=None, staged=False):
     """Two correct rules composed into committing 159 third-party customer
     records with every gate green: capture-the-response-whole (evidence
@@ -2161,16 +2705,30 @@ def gate_14(paths=None, staged=False):
 
     Scans staged files under a run's evidence path for populated
     personal-data field names. Heuristic by design — the visible escape
-    marker (`pii-ok: <reason>`) makes a deliberate capture possible and
-    visible, and P3's declared-trim convention keeps a scrubbed capture
-    honest about having been trimmed."""
+    markers (`pii-ok-line: <reason>` for one line, `pii-ok: <reason>` for a
+    whole deliberate capture) make an exception possible and visible, and
+    P3's declared-trim convention keeps a scrubbed capture honest about
+    having been trimmed."""
     ps = F["pii_scan"]
     if staged:
         paths = staged_files()
     if paths is None:
         return False, ["gate-14 needs --staged or --paths: a gate invoked with no scope is "
                        "not a pass"]
+    pats = [(fld, re.compile(ps["field_pattern"].replace("{field}", re.escape(fld))))
+            for fld in ps["field_names"]]
     msgs, in_scope = [], 0
+    named_notes = []
+    if not staged:
+        # prodsim/F-142 + prodsim/F-133 (v0.7.7): a named path that does not
+        # exist, or lies outside the evidence globs the scan reads, was
+        # skipped in silence and the gate passed on zero.
+        paths, named_notes, refusals = _named_paths(
+            "gate-14", paths,
+            lambda q: None if any(fnmatch.fnmatch(q, g) for g in ps["paths"])
+            else "outside pii_scan.paths: %s" % ", ".join(ps["paths"]), refuse_zero=False)
+        if refusals:
+            return False, refusals + named_notes
     for p in paths:
         if not any(fnmatch.fnmatch(p, g) for g in ps["paths"]):
             continue
@@ -2181,14 +2739,19 @@ def gate_14(paths=None, staged=False):
         if ps["accept_marker"] in txt:
             continue
         for i, line in enumerate(txt.split("\n"), 1):
-            for fld in ps["field_names"]:
-                if re.search(ps["field_pattern"].replace("{field}", re.escape(fld)), line):
-                    msgs.append("%s:%d populated personal-data field '%s' in run evidence — "
-                                "third-party data does not land in git by default. Scrub it "
-                                "(record the trim, P3), or mark the FILE 'pii-ok: <reason>' to "
-                                "commit it deliberately and visibly" % (p, i, fld))
-                    break
-    return (len(msgs) == 0), msgs + _subject_note("GATE-14", in_scope)
+            if ps["accept_line_marker"] in line:
+                continue
+            fld = _pii_field_hit(ps, pats, line)
+            if fld:
+                msgs.append("%s:%d populated personal-data field '%s' in run evidence — "
+                            "third-party data does not land in git by default. Scrub it "
+                            "(record the trim, P3). If THIS line is not personal data, put "
+                            "'%s <reason>' on the line (it exempts that line only); "
+                            "'%s <reason>' still admits a deliberate capture, visibly, by "
+                            "exempting the whole FILE — every other line of it stops being "
+                            "scanned (platform/F-108, engine/F-158)"
+                            % (p, i, fld, ps["accept_line_marker"], ps["accept_marker"]))
+    return (len(msgs) == 0), msgs + named_notes + _subject_note("GATE-14", in_scope)
 
 
 # --------------------------------------------------------------------------
@@ -2215,14 +2778,150 @@ def _blank_html_comments(t):
     return "\n".join(out)
 
 
+def _named_paths(gate, paths, dropped_by=None, refuse_zero=True):
+    """engine/F-125 + prodsim/F-133 + prodsim/F-142 (v0.7.7): the paths a
+    --paths call NAMED, partitioned. Returns (graded, notes, refusals):
+    a named path that is not a file is a refusal; one the gate's own scope
+    rule drops (`dropped_by(p)` returns the rule's name) is NAMED in a note;
+    and a call that graded none of the files it named is a refusal — an
+    explicit request judged on nothing is not a pass (`refuse_zero=False`
+    for GATE-14, whose "non-evidence paths are out of scope" is a designed
+    answer: the drop is named and the VACUOUS subject line stands). Hooks
+    never come here (they call --staged; a staged deletion is the index's
+    business)."""
+    graded, notes, refusals = [], [], []
+    if gate not in F["scan_targets"]["named_paths"]["gates"]:
+        return list(paths), notes, refusals
+    for p in paths:
+        if not os.path.isfile(rp(p)):
+            refusals.append("%s --paths names %s, which does not exist — a misspelled path is not "
+                            "a smaller subject; correct the path or drop it from the call "
+                            "(prodsim/F-142)" % (gate, p))
+            continue
+        why = dropped_by(p) if dropped_by else None
+        if why:
+            notes.append("note: --paths named %s and %s does NOT grade it (%s) — nothing in this "
+                         "result is about that file (prodsim/F-133)" % (p, gate, why))
+            continue
+        graded.append(p)
+    if not graded and not refusals and refuse_zero:
+        refusals.append("%s --paths named %d file(s) and graded 0 — an explicit request judged on "
+                        "nothing is not a pass; name a file this gate grades (prodsim/F-133, "
+                        "engine/F-125)" % (gate, len(paths)))
+    return graded, notes, refusals
+
+
+def _excluded_by(p):
+    """The citation_scan_exclude glob that drops `p`, as a reason, or None."""
+    for pat in F.get("citation_scan_exclude", []):
+        if fnmatch.fnmatch(p, pat):
+            return ("citation_scan_exclude '%s'%s"
+                    % (pat, " — archived runs are graded under the vocabulary of their time, "
+                            "platform/F-65" if fnmatch.fnmatch(
+                                p, F["runs_layout"]["archive_dir"].rstrip("/") + "/*") else ""))
+    return None
+
+
+def _run_of_path(p):
+    """The run id a report path lives under (active or archived), or None."""
+    q = os.path.normpath(p).replace(os.sep, "/")
+    for base in (F["runs_layout"]["archive_dir"], P["runs_dir"]):
+        base = base.rstrip("/") + "/"
+        i = q.find(base) if not q.startswith(base) else 0
+        if i == 0 or (i > 0 and q[i - 1] == "/"):
+            head = q[i + len(base):].split("/")[0]
+            if re.match(F["ids"]["run"], head):
+                return head
+    return None
+
+
+def _allocator_scope(p):
+    """engine/F-130 (v0.7.7): what a report can ALLOCATE, read from its path —
+    {segment, role, families, row_ref, run} (handback.allocator_scope). A path
+    matching no entry has segment/role None: only the run rule applies."""
+    sc = F["handback"]["allocator_scope"]
+    q = os.path.normpath(p).replace(os.sep, "/")
+    out = {"segment": None, "role": None, "families": None, "row_ref": False,
+           "row_ref_own": False, "run": _run_of_path(p)}
+    for ent in sc["reports"]:
+        m = re.search(ent["file"], q)
+        if m:
+            out["segment"] = fill(ent["segment"], **{"1": m.group(1)}) if m.groups() else ent["segment"]
+            out["role"] = ent["role"]
+            out["families"] = set(sc["role_families"][ent["role"]])
+            out["row_ref"] = ent["role"] in sc["row_head_is_reference"]
+            # ADV-R15a-03 (R15b): only the listed CITING delegates tabulate ids
+            # of their own segment as references (a walk / reconciliation table).
+            base = os.path.basename(q)
+            out["row_ref_own"] = out["row_ref"] and any(
+                fnmatch.fnmatch(base, fill(F["handback"]["delegate_role_file"], role=r))
+                for r in sc["row_head_is_reference_own_segment"])
+            break
+    return out
+
+
+def _id_segment(id_):
+    """The allocator segment of a segmented id (U<n> / AM<nn> / ORCH), or None."""
+    m = re.search(fill(F["handback"]["allocator_scope"]["id_segment"],
+                       segment=F["ids"]["allocator_segment"]), id_)
+    return m.group(1) if m else None
+
+
+def _allocated_here(scope, id_, family, is_row=False):
+    """Is a line-head occurrence of `id_` in this report a DEFINITION — an id
+    the report could have allocated? Run, then segment, then role, then the
+    row rule (handback.allocator_scope.$comment)."""
+    if family == "cannot_validate" and scope["run"]:
+        if not id_.startswith("CV-%s-" % scope["run"]):
+            return False
+    if scope["role"] is None:
+        return True
+    if family not in scope["families"]:
+        return False
+    seg = _id_segment(id_)
+    if is_row and scope["row_ref"]:
+        # advisor/F-212: a delegate's table carries the walked id whole in its
+        # first cell — a reference. ADV-R15a-03 (R15b): that was true of every
+        # row, so a reviewer's OWN `VF-ORCH-<nn>` in its findings table passed
+        # with `ids: none`. An own-segment id of a family the role allocates is
+        # a definition at a row head too, except in the citing delegates'
+        # files (row_head_is_reference_own_segment).
+        return seg is not None and seg == scope["segment"] and not scope["row_ref_own"]
+    return seg is None or seg == scope["segment"]
+
+
+def _sibling_allocates(p, id_):
+    """ADV-R16-06 (R16b): does ANOTHER report in `p`'s directory name `id_` on
+    an `ids:` line (escrow.cv_record_field — the line that says what a report
+    allocates)? Fenced text is not read. Used for the shared ORCH segment,
+    where the segment cannot say which delegate file allocated an id."""
+    d = os.path.dirname(rp(p))
+    pat = re.compile(fill(F["escrow"]["cv_record_field"], id=re.escape(id_)), re.M)
+    me = os.path.basename(p)
+    try:
+        names = sorted(os.listdir(d))
+    except OSError:
+        return False
+    for n in names:
+        if n == me or not n.endswith(".md"):
+            continue
+        if pat.search(_strip_fenced_blocks(read(os.path.join(d, n)))):
+            return True
+    return False
+
+
 def _handback_targets(hb, paths, run_id, p5):
     """The files GATE-15 grades: --paths as named; --run the named run's
     `handback.files` (ARCHIVED: graded from the archive at --p5 — the publish
     sweep is the one that runs after P5 step 3 moved it, DEV-R13-13 — and
-    exempt otherwise, platform/F-65); unscoped, every active run's."""
+    exempt otherwise, platform/F-65); unscoped, every active run's.
+    v0.7.7 (advisor/F-210, prodsim/F-135): `handback.delegate_files` are
+    partitioned by _delegate_partition — returned as the 4th value is the
+    list of delegate-shaped files that carry no hand-back and are NOT graded."""
     if paths:
-        return list(paths), None, False
+        return list(paths), None, False, []
     globs = list(hb["files"])
+    dglobs = list(hb["delegate_files"])
     if run_id:
         rdir = rp(P["runs_dir"], run_id)
         if not os.path.isdir(rdir):
@@ -2231,15 +2930,58 @@ def _handback_targets(hb, paths, run_id, p5):
                 if p5:
                     arch = os.path.relpath(F["runs_layout"]["archive_dir"], P["runs_dir"])
                     globs = [g.replace("*/", "%s/%s/" % (arch, run_id), 1) for g in globs]
-                    return matching_docs(globs), None, True
+                    dglobs = [g.replace("*/", "%s/%s/" % (arch, run_id), 1) for g in dglobs]
+                    graded, ungraded = _delegate_partition(hb, matching_docs(dglobs))
+                    return sorted(set(matching_docs(globs) + graded)), None, True, ungraded
                 return [], ["--run %s is ARCHIVED — graded at its last sweep before archival and "
                             "at its own `sweep --p5 --run` (platform/F-65, DEV-R13-13); nothing "
-                            "to check outside --p5" % run_id], False
+                            "to check outside --p5" % run_id], False, []
             return None, ["--run %s names no directory under %s/ — a scan over a missing run "
                           "judges nothing, and that is not a pass (ADV-R9-06)"
-                          % (run_id, P["runs_dir"])], False
+                          % (run_id, P["runs_dir"])], False, []
         globs = [g.replace("*/", run_id + "/", 1) for g in globs]
-    return matching_docs(globs), None, False
+        dglobs = [g.replace("*/", run_id + "/", 1) for g in dglobs]
+    graded, ungraded = _delegate_partition(hb, [d for d in matching_docs(dglobs) if not excluded(d)])
+    return sorted(set(matching_docs(globs) + graded)), None, False, ungraded
+
+
+def _delegate_partition(hb, cands):
+    """advisor/F-210 + advisor/F-213 + prodsim/F-135 (v0.7.7): GATE-15 graded
+    `orch/<role>-*.md` for eight listed role words only — a hand-backed
+    delegate report under any other word (`precedent-1.md`, `orchclass-2.md`,
+    `review-1.md`: 14 of 20 in one run) was never graded and the subject count
+    did not say so. A file under the delegate home is a delegate REPORT when
+    its name carries a listed role (it must open with a hand-back) or when it
+    carries a hand-back heading or a near-miss of one (it claims to be one);
+    anything else is an ORCH record — not graded, returned to be NAMED."""
+    head_re = re.compile(hb["heading_pattern"], re.I)
+    near_re = re.compile(hb["heading_near_miss"], re.I)
+    graded, ungraded = [], []
+    for p in cands:
+        base = os.path.basename(p)
+        if any(fnmatch.fnmatch(base, fill(hb["delegate_role_file"], role=r))
+               for r in hb["delegate_roles"]):
+            graded.append(p)
+            continue
+        if not os.path.isfile(rp(p)):
+            continue
+        clean = _blank_html_comments(_strip_fenced_blocks(read(rp(p)))).split("\n")
+        # ADV-R15a-09 (R15b): a NEAR-MISS anywhere claimed the file — an ORCH
+        # record with a `### Hand-back review notes` heading deep in its body
+        # was refused for having no hand-back. The exact heading claims the
+        # file wherever it stands (it is then graded, position included); a
+        # near-miss claims it only where a hand-back may open
+        # (must_start_within_lines).
+        # Counted on the fence-blanked lines: status.mjs (handbacksOf) applies
+        # the same rule to the same text.
+        near = next((i for i, ln in enumerate(clean) if near_re.match(ln)), None)
+        if any(head_re.match(ln) for ln in clean) or (
+                near is not None
+                and _handback_position(clean, near) < hb["must_start_within_lines"]):
+            graded.append(p)
+        else:
+            ungraded.append(p)
+    return graded, ungraded
 
 
 def _handback_section(raw_lines, hb):
@@ -2304,16 +3046,25 @@ def gate_15(paths=None, run_id=None, p5=False):
     directly (the agent's self-check)."""
     hb = F["handback"]
     msgs = []
-    targets, note, from_archive = _handback_targets(hb, paths, run_id, p5)
+    targets, note, from_archive, ungraded = _handback_targets(hb, paths, run_id, p5)
     if targets is None:
         return False, note
     if note:
         return True, note + _subject_note("GATE-15", 0)
+    named_notes = []
+    if paths:
+        # engine/F-125 (v0.7.7): a NAMED path is graded wherever it lives — a
+        # P5 delegate's report is under runs/archive/ and its self-check
+        # dropped it and passed on zero; a named path that does not exist is
+        # refused (prodsim/F-142).
+        targets, named_notes, refusals = _named_paths("gate-15", targets)
+        msgs.extend(refusals)
+        from_archive = True
     scanned = 0
     fam = {k: re.compile(F["ids_expanded"][k].strip("^$")) for k in hb["id_families"]}
     any_id = re.compile(r"(?<![\w-])(" + "|".join(v.pattern for v in fam.values()) + r")(?![\w-])")
     idish = re.compile(hb["id_shaped_token"])
-    defn = re.compile(r"^\s*(?:#{1,6}\s+|[-*]\s+|[0-9]+\.\s+|\|\s*)[*_`]*(" +
+    defn = re.compile(r"^\s*(?:#{1,6}\s+|[-*]\s+|[0-9]+\.\s+|(\|)\s*)[*_`]*(" +
                       "|".join(v.pattern for v in fam.values()) + r")(?![\w-])")
     vcols = [c.lower() for c in F["status_vocab"]["verdict_columns"]]
     scols = [c.lower() for c in F["status_vocab"]["status_columns"]]
@@ -2396,17 +3147,47 @@ def gate_15(paths=None, run_id=None, p5=False):
         # heading down, while "listed id occurs in the body" reads below the
         # section only (else the ids: line satisfies itself).
         below_heading = _claim_text("\n".join(lines[start + 1:]))
-        defined = set()
+        # engine/F-130 + engine/F-138 + advisor/F-212 (v0.7.7): a line-head id
+        # is a DEFINITION only when this report could have allocated it — its
+        # run, segment and family are the report's own, read from the path
+        # (handback.allocator_scope); anything else at a line head is a
+        # citation and `ids: none` over it is the truthful value.
+        scope = _allocator_scope(p)
+        if scope["run"]:
+            for cv_, how_ in _foreign_cv_records("\n".join(lines), scope["run"]):
+                msgs.append(_foreign_cv_message(p, cv_, how_, scope["run"]))
+        defined, row_only = set(), {}
         for ln in below_heading.split("\n"):
             m = defn.match(ln)
-            if m:
-                defined.add(m.group(1))
+            if not m:
+                continue
+            id_ = m.group(2)
+            family = next((k for k, v in fam.items() if v.fullmatch(id_)), None)
+            if _allocated_here(scope, id_, family, is_row=bool(m.group(1))):
+                defined.add(id_)
+                row_only[id_] = row_only.get(id_, True) and bool(m.group(1))
         listed = (set(m_.group(0) for m_ in any_id.finditer(values.get("ids", "")))
                   if values.get("ids", "").lower() != empty else set())
+        # ADV-R16-06 (R16b): every delegate file shares the ONE `ORCH` segment,
+        # so "own segment" does not say WHICH delegate allocated a `VF-ORCH-<nn>`
+        # — a reviewer or a later classifier that TABULATED classify-1's id was
+        # told to list it, and listing it (a second allocator) passed. Decided
+        # from the files: an id this report carries only at TABLE-ROW heads and
+        # does not list is a reference when another report beside it (the run's
+        # other `orch/` files) names it on its own `ids:` line — that report is
+        # the allocator. A list-item / heading head stays a definition, and a
+        # tabulated id nobody else allocates stays this report's (ADV-R15a-03).
+        if scope["role"] in F["handback"]["allocator_scope"]["row_head_is_reference"]:
+            for i_ in sorted(i for i in defined - listed if row_only.get(i)):
+                if _sibling_allocates(p, i_):
+                    defined.discard(i_)
         for i_ in sorted(defined - listed):
             msgs.append("%s body defines %s and the hand-back `ids:` does not name it — the ORCH "
                         "routes on `ids:` and never sees the body; every id this report allocates "
-                        "goes there (ADV-R13-01)" % (p, i_))
+                        "goes there (ADV-R13-01); an id of another unit, run or role at a line head "
+                        "is read as a citation and is not asked for (engine/F-130), and neither is "
+                        "a table row carrying an id that another report beside this one names on "
+                        "its `ids:` line (ADV-R16-06)" % (p, i_))
         body_text = rest
         for i_ in sorted(listed):
             if not re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(i_), body_text):
@@ -2433,7 +3214,18 @@ def gate_15(paths=None, run_id=None, p5=False):
                 msgs.append("%s body carries a %s row and the hand-back `verdict:` (%s) does not say %s — "
                             "a hand-back that contradicts its rows routes the ORCH wrong (ADV-R13-01, "
                             "DEV-R13-03)" % (p, w, verdict[:60] or "empty", w))
-    return (len(msgs) == 0), msgs + _subject_note("GATE-15", scanned)
+    tail = named_notes + _subject_note("GATE-15", scanned)
+    if ungraded:
+        # advisor/F-210 / prodsim/F-135: an ungraded delegate-shaped file is
+        # VISIBLE — on a `subject:` line, so `sweep --summary` keeps it.
+        tail.append("subject: %d file(s) under the delegate home carry no hand-back and were NOT "
+                    "graded: %s%s — an ORCH record needs none; a delegate's report opens with "
+                    "`## %s` (then it is graded whatever its role word), FORMATS §9/§14 "
+                    "(advisor/F-210, prodsim/F-135)"
+                    % (len(ungraded), ", ".join(ungraded[:8]),
+                       " … (+%d)" % (len(ungraded) - 8) if len(ungraded) > 8 else "",
+                       hb["heading"]))
+    return (len(msgs) == 0), msgs + tail
 
 
 # --------------------------------------------------------------------------
@@ -2596,9 +3388,41 @@ def gate_7(p5=False, run_id=None):
             msgs.append("registry problem (escrow reads a registry it cannot fully parse): %s "
                         "(prodsim/F-87)" % gp)
     gap_ids = {r["id_plain"] for r in (gap_rows or [])}
-    open_row_texts = [" ".join(v for v in r.values() if isinstance(v, str))
-                      for r in (gap_rows or []) if r["open"]]
+    _row_text = lambda r: " ".join(v for v in r.values() if isinstance(v, str))
+    open_row_texts = [_row_text(r) for r in (gap_rows or []) if r["open"]]
+    # advisor/F-209 (v0.7.7): the escrow demanded an OPEN row for a DEFERRED
+    # cell FOREVER — a deferral discharged after verification (row struck, the
+    # discharge ev: joined to its ev cell: the registry's own closing form)
+    # could only pass `sweep --p5` by rewriting the verifier's report. The CV
+    # arm of this same walk already accepts a struck row (gap_ids holds every
+    # row), so one registry row satisfied the escrow for the CV id and failed
+    # it for the DEFERRED cell carrying that id. A struck row satisfies when it
+    # is EVIDENCED (escrow.discharged_min_citations unmasked ev: citations in
+    # its ev cell — creation + discharge — or a PO ruling in Q/A form anywhere
+    # in the row: prodsim/F-137's overrule); a struck row with neither is an
+    # unevidenced closure, named as such.
+    es = F["escrow"]
+    def _closed_evidenced(r):
+        # ADV-R15a-04 (R15b): counted `ev:` OPENERS — the creation citation
+        # pasted twice, or a second `ev:nonsense{}`, read as creation +
+        # discharge. Counted now: DISTINCT well-formed citations (evidence.any).
+        # ADV-R16-09 (R16b): compared NORMALISED — `ev:commit{ abc1234 }` is
+        # the citation `ev:commit{abc1234}` re-spaced, not a second one.
+        n_ev = len(set(re.sub(F["evidence"]["citation_edge_space"], "", re.sub(r"\s+", " ", m_.group(0)))
+                       for m_ in re.finditer(F["evidence"]["any"], _mask_inline_code(r.get("ev", "")))))
+        return (n_ev >= es["discharged_min_citations"]
+                or re.search(F["evidence"]["attest_ruling"], _mask_inline_code(_row_text(r))) is not None)
+    closed_row_texts = [_row_text(r) for r in (gap_rows or [])
+                        if not r["open"] and _closed_evidenced(r)]
+    bare_closed_row_texts = [_row_text(r) for r in (gap_rows or [])
+                             if not r["open"] and not _closed_evidenced(r)]
+    live_row_texts = open_row_texts + closed_row_texts
+    # ADV-R15a-04 (R15b): the CV arm took ANY row with the id — a struck row
+    # with no discharge evidence satisfied the escrow for the commonest record.
+    live_ids = {r["id_plain"] for r in (gap_rows or []) if r["open"] or _closed_evidenced(r)}
+    bare_ids = gap_ids - live_ids
     cv_pat = re.compile(F["ids"]["cannot_validate"].strip("^$"))
+    cv_tail = _cv_tail()
     cv_short = re.compile(F["ids"]["cannot_validate_short"].strip("^$"))
     at_row = re.compile(F["audit_triggers"]["report_row"], re.M)
     # ADV-R9-07 (v0.7.3 R9): was the ##-only handoff template while status.mjs
@@ -2677,6 +3501,7 @@ def gate_7(p5=False, run_id=None):
         # registry must exist — at its cited path, or at the archive rewrite
         # of it (a run's files legitimately move to runs/archive/<id>/ at
         # step 3; that move is not a loss).
+        reg_moved = []
         for reg in (F["gap_row"]["file"], F["paths"]["requirements"]):
             reg_p = rp(reg)
             if not os.path.isfile(reg_p):
@@ -2684,7 +3509,10 @@ def gate_7(p5=False, run_id=None):
             for i, ln in enumerate(lines_of(reg_p), 1):
                 for fm in re.finditer(r"ev:file\{([^}]+)\}", _mask_inline_code(ln)):
                     target = re.split(r"[#:]", fm.group(1), 1)[0].strip()
-                    if not target or _resolve_target(target) is not None:
+                    resolved = _resolve_target(target) if target else None
+                    if target and resolved is not None and resolved != target:
+                        reg_moved.append((reg, i, target, resolved))   # prodsim/F-120
+                    if not target or resolved is not None:
                         continue
                     msgs.append("%s:%d cites ev:file{%s} and the target exists at neither its "
                                 "cited path nor the archive rewrite — a registry row's proof "
@@ -2695,6 +3523,7 @@ def gate_7(p5=False, run_id=None):
                                 "and runs/debug/x at runs/debug/resolved/x; the repair rule "
                                 "distinguishes moved from deleted: FORMATS §3)"
                                 % (reg, i, fm.group(1)))
+        notes_extra += _moved_advisories(reg_moved)
     rr_name = os.path.basename(F["report_row_schema"]["file"])
     named_archived = run_id is not None and \
         os.path.abspath(escrow_root).startswith(os.path.abspath(rp(rl["archive_dir"])) + os.sep)
@@ -2705,7 +3534,7 @@ def gate_7(p5=False, run_id=None):
             continue
         has_rr = rr_name in files
         vf_dir = os.path.join(base, "reports")
-        has_vf = os.path.isdir(vf_dir) and any(v.endswith("-verify.md")
+        has_vf = os.path.isdir(vf_dir) and any(_is_verify_report(v)   # prodsim/F-115
                                                for v in os.listdir(vf_dir))
         # ADV-R9-06: a run that died between verify and report assembly holds
         # CVs in reports/*-verify.md and no RUN-REPORT — under the old walk it
@@ -2744,11 +3573,19 @@ def gate_7(p5=False, run_id=None):
         reports_dir = os.path.join(base, "reports")
         if os.path.isdir(reports_dir):
             for vf in sorted(os.listdir(reports_dir)):
-                if vf.endswith("-verify.md"):
+                # prodsim/F-115 (v0.7.7): `-verify-<n>.md` / `-reverify.md` were
+                # read by nothing — a record born in a re-verify retired silently.
+                if _is_verify_report(vf):
                     vfp = os.path.join(reports_dir, vf)
                     named_texts.append((os.path.relpath(vfp, ROOT), read(vfp)))
         texts = [t for _n, t in named_texts]
         text = "\n".join(texts)
+        # ADV-R15a-02 (R15b): the long-form CV walk reads every agent report
+        # GATE-15 grades for the run, not the verify-named ones only. The
+        # shorthand, DEFERRED, VF and audit-trigger walks keep `named_texts`.
+        have = set(n for n, _t in named_texts)
+        cv_texts = named_texts + [(rel_, read(rp(rel_))) for rel_ in _escrow_report_files(base)
+                                  if rel_ not in have]
         # F-51 (v0.7.2): a CV is obligation-shaped only WHILE its discharge is
         # in the future. A record closed inside its own run (a later wave, a
         # G4 successor decision, the artifact P4 itself produces) carries a
@@ -2768,7 +3605,7 @@ def gate_7(p5=False, run_id=None):
         # unclosed fence in RUN-REPORT cannot mark every verify report as
         # fenced (ADV-R10-04). Per-line span masking leaves a cross-line
         # span's interior readable; accepted residual.
-        claim_text = "\n".join(_claim_text(t) for t in texts)
+        claim_text = "\n".join(_claim_text(t) for _n, t in cv_texts)
         # ADV-R10-03: sections and rows are located on fence-STRIPPED text —
         # a fenced '# comment' pasted above the audit-trigger table used to
         # terminate the section at both consumers and hide a recorded hit.
@@ -2788,30 +3625,94 @@ def gate_7(p5=False, run_id=None):
                 if re.search(F["evidence"]["opener"], dis.group(1)):
                     evidenced = True
             return closed, evidenced
-        seen_cvs = set()
-        for src_rel, src_text in named_texts:
+        # prodsim/F-118 (v0.7.7): two scopes the walk never had. RUN — an id
+        # of ANOTHER run quoted here (an audit reading an archived run's
+        # records is what an audit does) is a mention, judged at its own run's
+        # P5; only `CV-<this run>-<tail>` is this run's debt. RECORD vs
+        # MENTION — an own-run id is demanded when some occurrence RECORDS it
+        # (escrow.cv_record: heads a heading / opens its block / stands alone;
+        # any table row; a hand-back `ids:` line); an id that only ever occurs
+        # mid-sentence ("No CV-… is allocated.", a grep census line) is listed
+        # in ONE advisory note. Discovery stays on RAW text. The verdict names
+        # the file of the first RECORDING occurrence (F-87d).
+        own_cv = re.compile("CV-%s-(?:%s)" % (re.escape(this_run), cv_tail))
+        cv_order, cv_record_home, foreign_cvs = [], {}, set()
+        foreign_refused = set()
+        for src_rel, src_text in cv_texts:
+            src_lines = None
+            # ADV-R15a-01 (R15b): a foreign-run id that RECORDS here is refused.
+            for cv, how in _foreign_cv_records(src_text, this_run):
+                if cv not in foreign_refused:
+                    foreign_refused.add(cv)
+                    msgs.append(_foreign_cv_message(src_rel, cv, how, this_run))
             for m in re.finditer(cv_pat.pattern, src_text):
                 cv = m.group(0)
-                if cv in seen_cvs:  # ADV-R9-04: one verdict per id, not per mention
+                if not own_cv.fullmatch(cv):
+                    foreign_cvs.add(cv)
                     continue
-                seen_cvs.add(cv)
-                if cv in gap_ids:
+                if cv not in cv_record_home:
+                    cv_order.append(cv)
+                    cv_record_home[cv] = None
+                if cv_record_home[cv] is not None:
                     continue
-                closed, evidenced = _cv_discharged_in_run(cv)
-                if closed and evidenced:
-                    continue
-                if closed and not evidenced:
-                    msgs.append("%s marks %s discharged WITHOUT an ev: citation — an unevidenced "
-                                "closure is an assertion, and the record stays escrow-demanded "
-                                "until it cites the event that closed it (F-51; note a backticked "
-                                "or fenced ev: is a MENTION and does not satisfy this, PF-a)"
-                                % (src_rel, cv))
-                    continue
-                msgs.append("%s records %s but %s has no ROW with that id — an obligation "
-                            "living only in an archivable run (escrow, FORMATS §12; a mention "
-                            "in another row's prose is not a row; a record discharged in-run "
-                            "carries 'discharged: <date> ev:…' in its block, F-51)"
-                            % (src_rel, cv, F["gap_row"]["file"]))
+                if src_lines is None:
+                    src_lines = src_text.split("\n")
+                esc = re.escape(cv)
+                rec = re.compile(fill(es["cv_record"], id=esc), re.M)
+                fld = re.compile(fill(es["cv_record_field"], id=esc), re.M)
+                tok = re.compile(r"(?<![\w-])" + esc + r"(?![\w-])")
+                if rec.search(src_text) or fld.search(src_text) or any(
+                        ln.count("|") >= 2 and tok.search(ln) for ln in src_lines):
+                    cv_record_home[cv] = src_rel
+        mentioned_only = [cv for cv in cv_order if cv_record_home[cv] is None]
+        if mentioned_only:
+            notes_extra.append("%s: %d own-run CV id(s) mentioned, never recorded — no `<id>:` block, "
+                               "heading, table row or hand-back `ids:` line names them, so no "
+                               "registry row is owed: %s%s (a real carry-forward gets its FORMATS §5 "
+                               "block; prodsim/F-118)"
+                               % (os.path.relpath(base, ROOT), len(mentioned_only),
+                                  ", ".join(mentioned_only[:4]),
+                                  " …" if len(mentioned_only) > 4 else ""))
+        foreign_cvs -= foreign_refused
+        if foreign_cvs:
+            notes_extra.append("%s: %d CV id(s) of OTHER runs quoted — mentions here, judged at their "
+                               "own run's P5 (prodsim/F-118): %s%s"
+                               % (os.path.relpath(base, ROOT), len(foreign_cvs),
+                                  ", ".join(sorted(foreign_cvs)[:3]),
+                                  " …" if len(foreign_cvs) > 3 else ""))
+        seen_cvs = set()
+        for cv in cv_order:
+            src_rel = cv_record_home[cv]
+            if src_rel is None:
+                continue
+            if cv in seen_cvs:  # ADV-R9-04: one verdict per id, not per mention
+                continue
+            seen_cvs.add(cv)
+            if cv in live_ids:
+                continue
+            closed, evidenced = _cv_discharged_in_run(cv)
+            if closed and evidenced:
+                continue
+            if cv in bare_ids:
+                msgs.append("%s records %s and its only row in %s is STRUCK without evidence of "
+                            "its discharge — a discharged record's row carries its creation ev: "
+                            "AND its discharge ev: in the ev cell (%d distinct citations), or a "
+                            "PO ruling ev:attest{PO: Q \"…\" A \"…\" @date}; add the discharge "
+                            "citation to the row (escrow, FORMATS §12; advisor/F-209, ADV-R15a-04)"
+                            % (src_rel, cv, F["gap_row"]["file"], es["discharged_min_citations"]))
+                continue
+            if closed and not evidenced:
+                msgs.append("%s marks %s discharged WITHOUT an ev: citation — an unevidenced "
+                            "closure is an assertion, and the record stays escrow-demanded "
+                            "until it cites the event that closed it (F-51; note a backticked "
+                            "or fenced ev: is a MENTION and does not satisfy this, PF-a)"
+                            % (src_rel, cv))
+                continue
+            msgs.append("%s records %s but %s has no ROW with that id — an obligation "
+                        "living only in an archivable run (escrow, FORMATS §12; a mention "
+                        "in another row's prose is not a row; a record discharged in-run "
+                        "carries 'discharged: <date> ev:…' in its block, F-51)"
+                        % (src_rel, cv, F["gap_row"]["file"]))
         # CV id policy (OBL-PKG-13): inside its own run's report the shorthand
         # CV-<nn> is legal and resolves to the run's full id — the durable
         # registry requires the FULL form. Real reports use the short form
@@ -2847,10 +3748,15 @@ def gate_7(p5=False, run_id=None):
                 if nn in seen_short:   # ADV-R9-04 applied here (F-102): one verdict per id
                     continue
                 seen_short.add(nn)
-                want = re.compile("^CV-%s-(?:(?:U[1-9][0-9]*|AM[0-9]{2})-)?%s$" % (re.escape(this_run), nn))
-                if any(want.match(g) for g in gap_ids):
+                # engine/F-120 (v0.7.7): the segment alternation was restated
+                # here as a literal; it is derived from ids.cannot_validate now
+                # (own_cv), so the ORCH segment and the widened tail arrive here
+                # by construction.
+                def _want(g, _nn=nn):
+                    return own_cv.fullmatch(g) is not None and g.split("-")[-1] == _nn
+                if any(_want(g) for g in live_ids):   # ADV-R15a-04: open, or struck AND evidenced
                     continue
-                stands_for = sorted(f for f in full_in_run if want.match(f))
+                stands_for = sorted(f for f in full_in_run if _want(f))
                 verdicts = [_cv_discharged_in_run(f) for f in stands_for]
                 if any(c and e for c, e in verdicts):
                     continue
@@ -2864,8 +3770,11 @@ def gate_7(p5=False, run_id=None):
                             "CV-%s-[U<n>-]%s — the short form is run-local; the registry "
                             "keeps the id that outlives the run (OBL-PKG-13; a record "
                             "discharged in-run carries 'discharged: <date> ev:…' in its "
-                            "block, F-51/prodsim/F-102)"
-                            % (src_rel, m.group(0), F["gap_row"]["file"], this_run, nn))
+                            "block, F-51/prodsim/F-102)%s"
+                            % (src_rel, m.group(0), F["gap_row"]["file"], this_run, nn,
+                               " — a row for it exists but is STRUCK without evidence of its "
+                               "discharge (advisor/F-209, ADV-R15a-04)"
+                               if any(_want(g) for g in bare_ids) else ""))
         # prodsim/F-105 (v0.7.5): two verifiers of one unit (a fix-wave delta
         # verifier and an amendment delta verifier) each took "the next free
         # number" in the same segment and minted one VF id for two findings;
@@ -2881,18 +3790,63 @@ def gate_7(p5=False, run_id=None):
         vf_pat = F["ids"]["verifier_finding"].strip("^$")
         defn = re.compile(r"^\s*(?:#{1,6}\s+|[-*]\s+)\**(%s)\b" % vf_pat, re.M)
         vf_homes = {}
+        # engine/F-130 (v0.7.7): "definition by position" refused the publish
+        # when a second verifier CITED a finding at a bullet head (`- VF-U1-01
+        # (U1's finding, cited here) …` in U2-verify.md). The rule GATE-15
+        # uses (handback.allocator_scope): a line-head VF id is a definition
+        # only in a report whose own segment is the id's — plus the collision
+        # prodsim/F-105 was written for, an amendment verifier's report
+        # heading a UNIT-segment id (`double_definition_also`). A verify
+        # report whose name gives no segment keeps the old reading.
+        also = F["handback"]["allocator_scope"]["double_definition_also"]
         for src_rel, src_text in named_texts:
             if not src_rel.endswith("-verify.md"):
                 continue
+            scope = _allocator_scope(src_rel)
             for dm in defn.finditer(_strip_fenced_blocks(src_text)):
+                seg = _id_segment(dm.group(1))
+                if (scope["segment"] is not None and seg != scope["segment"]
+                        and not (scope["role"] in also and seg and re.match(also[scope["role"]], seg))):
+                    continue
                 vf_homes.setdefault(dm.group(1), set()).add(src_rel)
+        # ADV-R16-06 (R16b): the arm read verify reports only, so ONE
+        # `VF-ORCH-<nn>` allocated by two delegate reports (`orch/classify-1.md`
+        # and `orch/classify-2.md` both listing it) passed every gate. In an
+        # `orch/` file a VF id of the delegate segment is DEFINED when it heads
+        # a heading or list item, or is named on the file's `ids:` line (what
+        # the report says it allocates — GATE-15 keeps the two in step); a
+        # table row there is a reference.
+        dsc = F["handback"]["allocator_scope"]
+        orch_dir = os.path.join(base, os.path.basename(os.path.dirname(F["handback"]["delegate_file"])))
+        if os.path.isdir(orch_dir):
+            vf_tok = re.compile(r"(?<![\w-])(%s)(?![\w-])" % vf_pat)
+            for of in sorted(os.listdir(orch_dir)):
+                if not of.endswith(".md"):
+                    continue
+                o_rel = os.path.relpath(os.path.join(orch_dir, of), ROOT)
+                o_scope = _allocator_scope(o_rel)
+                if o_scope["role"] not in dsc["row_head_is_reference"]:
+                    continue
+                o_text = _strip_fenced_blocks(read(os.path.join(orch_dir, of)))
+                cands = set(dm.group(1) for dm in defn.finditer(o_text))
+                for tm in vf_tok.finditer(o_text):
+                    if re.search(fill(F["escrow"]["cv_record_field"], id=re.escape(tm.group(1))), o_text, re.M):
+                        cands.add(tm.group(1))
+                for c_ in cands:
+                    if _id_segment(c_) == o_scope["segment"]:
+                        vf_homes.setdefault(c_, set()).add(o_rel)
         for vf_id, homes in sorted(vf_homes.items()):
             if len(homes) > 1:
                 msgs.append("%s is DEFINED in %d report files (%s) — one id, two findings; a "
                             "verifier allocates in its own segment (VF-U<n>-<nn> for a unit's "
                             "verifier, VF-AM<nn>-<nn> for an amendment's delta verifier) so "
-                            "parallel verifiers cannot collide (prodsim/F-105, platform/F-93)"
-                            % (vf_id, len(homes), ", ".join(sorted(homes))))
+                            "parallel verifiers cannot collide (prodsim/F-105, platform/F-93)%s"
+                            % (vf_id, len(homes), ", ".join(sorted(homes)),
+                               " — delegates share the ORCH segment: the next `orch/` report "
+                               "continues from the highest VF-ORCH id already allocated, lists "
+                               "only its own in `ids:` and carries an earlier one in a table "
+                               "row or a sentence (ADV-R16-06)"
+                               if _id_segment(vf_id) == dsc["reports"][-1]["segment"] else ""))
         sv = F["status_vocab"]
         # prodsim/F-87b (v0.7.4): DEFERRED discovery over RAW text parsed a
         # fenced block of pasted `grep -n` output as table rows — the
@@ -2910,6 +3864,7 @@ def gate_7(p5=False, run_id=None):
         id_shapes.append(re.compile(r"[A-Z][A-Z0-9]*-[A-Za-z0-9._-]+"))
         def _id_shaped(rid):
             return any(p.fullmatch(rid) for p in id_shapes)
+        open_unescrowed = []
         for src_rel, src_text in named_texts:
           for kind, cells, colmap, _hdr in _table_scan(src_text.splitlines()):
             # OBL-PKG-20 (audit §5.2): the walk read status POSITIONALLY
@@ -2925,15 +3880,80 @@ def gate_7(p5=False, run_id=None):
                 if idx is not None:
                     status_cells = [cells[idx]] if idx < len(cells) else []
             if any(c.strip().upper().startswith("DEFERRED") for c in status_cells):
-                rid = cells[0].strip().strip("`") if cells else ""
+                # prodsim/F-116 (v0.7.7): a bulleted `- <task> | DEFERRED | …`
+                # kept its list marker in cell 1, was not id-shaped, and the
+                # deferral was dropped as garbage — a false accept.
+                rid = _id_cell(cells[0]) if cells else ""
                 if rid and not _id_shaped(rid):
                     continue   # F-87b: a grep prefix, a heading cell — not an item
-                # A deferral's durable home is an OPEN registry row REFERENCING
-                # the task (a task id cannot itself be a row id) — parsed rows,
-                # not raw text, so a mention outside any row satisfies nothing.
-                if rid and not any(rid in t for t in open_row_texts):
-                    msgs.append("%s defers %s and no OPEN row in %s references it "
-                                "(escrow, FORMATS §12)" % (src_rel, rid, F["gap_row"]["file"]))
+                # A deferral's durable home is a registry row REFERENCING the
+                # task (a task id cannot itself be a row id) — parsed rows, not
+                # raw text, so a mention outside any row satisfies nothing. The
+                # row is OPEN, or struck AND evidenced (advisor/F-209).
+                # ADV-R15a-05 (R15b): whole-token match, not a substring.
+                if rid and not any(_names_id(rid, t) for t in live_row_texts):
+                    if any(_names_id(rid, t) for t in bare_closed_row_texts):
+                        msgs.append("%s defers %s and the only row in %s that references it is "
+                                    "STRUCK without evidence of its discharge — a discharged "
+                                    "deferral's row carries its creation ev: AND its discharge "
+                                    "ev: in the ev cell (%d citations), or a PO ruling "
+                                    "ev:attest{PO: Q \"…\" A \"…\" @date}; add the discharge "
+                                    "citation to the row — do not edit the report (escrow, "
+                                    "FORMATS §12; advisor/F-209)"
+                                    % (src_rel, rid, F["gap_row"]["file"],
+                                       es["discharged_min_citations"]))
+                    else:
+                        msgs.append("%s defers %s and no OPEN row in %s references it "
+                                    "(escrow, FORMATS §12; a row struck WITH its discharge "
+                                    "evidence also satisfies this — advisor/F-209)"
+                                    % (src_rel, rid, F["gap_row"]["file"]))
+            elif p5 and src_rel == rr_rel and kind == "row" \
+                    and any(c.strip().upper() == "OPEN" for c in status_cells):
+                # advisor/F-208 (v0.7.7, DESIGN — advisory form): DEFERRED is the
+                # only status the escrow carries past archival, which is the
+                # mechanical reason a planner files an OPEN, owned, current
+                # manual task as "postponed". An OPEN task row with no registry
+                # row retires with the archive; at publish that is REPORTED.
+                rid = _id_cell(cells[0]) if cells else ""
+                if rid and re.fullmatch(F["ids"]["task"].strip("^$"), rid) \
+                        and not any(_names_id(rid, t) for t in live_row_texts):
+                    open_unescrowed.append(rid)
+        if open_unescrowed:
+            notes_extra.append("%s leaves %d task row(s) OPEN with no registry row referencing them: "
+                               "%s%s — an OPEN item is not carried past archival (only DEFERRED and "
+                               "CV records are escrowed); if the work is still owed, give it a %s "
+                               "row before the run is archived (advisory; advisor/F-208)"
+                               % (rr_rel, len(open_unescrowed), ", ".join(open_unescrowed[:4]),
+                                  " …" if len(open_unescrowed) > 4 else "", F["gap_row"]["file"]))
+        # prodsim/F-123 (v0.7.7, DESIGN — advisory form): a tracker op queued as
+        # an open checkbox in HANDOFF/orch prose is in no queue file; nothing
+        # applies it and nothing counted it. Named run at --p5 only.
+        if p5 and named:
+            pk = (cfg().get("jira") or {}).get("project_key") or ""
+            if re.fullmatch(r"[A-Z][A-Z0-9]+", pk):
+                key_re, skip = re.compile(r"(?<![\w-])%s-[0-9]+(?![\w-])" % pk), set()
+            else:
+                key_re, skip = re.compile(es["tracker_key"]), set(es["tracker_key_not"])
+            prose_ops = []
+            for pat in es["prose_queue_files"]:
+                d_, _, name_pat = pat.rpartition("/")
+                dd = os.path.join(base, d_) if d_ else base
+                for fn in (sorted(os.listdir(dd)) if os.path.isdir(dd) else []):
+                    if not re.fullmatch(name_pat.replace(".", r"\.").replace("*", ".*"), fn):
+                        continue
+                    fp = os.path.join(dd, fn)
+                    for i, ln in enumerate(_strip_fenced_blocks(read(fp)).split("\n"), 1):
+                        if re.match(rl["open_checkbox"], ln) and any(
+                                k.group(0).split("-")[0] not in skip
+                                for k in key_re.finditer(_mask_inline_code(ln))):
+                            prose_ops.append("%s:%d" % (os.path.relpath(fp, ROOT), i))
+            if prose_ops:
+                notes_extra.append("%d open checkbox item(s) name a tracker key outside %s: %s%s — an "
+                                   "op queued in prose is applied by nothing; move it to "
+                                   "runs/%s/%s (where the escrow counts it) or tick it "
+                                   "(advisory; prodsim/F-123)"
+                                   % (len(prose_ops), rl["jira_queue"], ", ".join(prose_ops[:4]),
+                                      " …" if len(prose_ops) > 4 else "", this_run, rl["jira_queue"]))
         # Escrow third class (verifier F8): an audit-trigger HIT recorded in a
         # RUN-REPORT is an obligation — the audit it schedules must have a
         # durable row, or the hit retires with the archived run.
@@ -2976,17 +3996,30 @@ def gate_7(p5=False, run_id=None):
                 # row mentioned the trigger id — a row about the counting rule
                 # satisfied every later hit unrecorded. A hit's record names
                 # the trigger AND the run it fired on, in one row.
-                bound = any(re.search(r"\b%s\b" % at_id, t) and this_run in t
-                            for t in open_row_texts)
+                # prodsim/F-137 (v0.7.7, DESIGN — decided by recommendation, same
+                # model as advisor/F-209): the hit's row is OPEN, or struck AND
+                # evidenced — the audit was performed and its discharge cited,
+                # or the PO overruled the hit and the row cites the ruling in
+                # Q/A form. A struck row with neither still fails.
+                names_hit = lambda t: re.search(r"\b%s\b" % at_id, t) and _names_id(this_run, t)
+                bound = any(names_hit(t) for t in live_row_texts)
                 if hit and not bound:
                     msgs.append("%s records %s = %d (%s %s threshold %s) — a trigger hit is an "
                                 "owed audit; it needs an OPEN %s row naming BOTH %s and the run "
                                 "%s (a row that mentions the trigger about another run or about "
                                 "its counting rule is not this hit's record, prodsim/F-98), or "
                                 "the obligation retires with the archived run (F8, escrow third "
-                                "class)" % (rr_rel, at_id, val, spec["comparator"],
+                                "class)%s" % (rr_rel, at_id, val, spec["comparator"],
                                             "over" if hit else "under", spec["threshold"],
-                                            F["gap_row"]["file"], at_id, this_run))
+                                            F["gap_row"]["file"], at_id, this_run,
+                                            " — a row naming both exists but is STRUCK without "
+                                            "evidence: a discharged or PO-overruled hit's row "
+                                            "carries the discharge ev: beside its creation ev:, or "
+                                            "ev:attest{PO: Q \"…\" A \"…\" @date} (prodsim/F-137)"
+                                            if any(names_hit(t) for t in bare_closed_row_texts)
+                                            else " (a struck row satisfies this only WITH its "
+                                                 "discharge evidence or a PO ruling in Q/A form, "
+                                                 "prodsim/F-137)"))
     if run_id is not None and runs_walked == 0 and os.path.isdir(escrow_root):
         msgs.append("--run %s walked 0 runs — no %s and no reports/*-verify.md under it; "
                     "an escrow that judged nothing is not a pass (ADV-R9-06)"
@@ -3053,13 +4086,26 @@ def _parse_plan(path):
             body = re.split(ps["unit_body_end"], body, maxsplit=1, flags=re.M)[0]
             u = {"id": uid, "owns": [], "tasks": [], "fields": {}}
             om = re.search(fill(ps["list_field"], name="owns"), body, re.M)
+            # advisor/F-201 (v0.7.7): a trailing '/' on an entry is spelling,
+            # not meaning — kept, it made every prefix test compare against
+            # '<dir>//' (never true), so a path under a trailing-slash owns:
+            # was unowned AND the nested-prefix overlap went unreported. One
+            # normalisation here serves every consumer of owns:/inputs:.
             if om:
-                u["owns"] = [l.strip().lstrip("-").strip().strip("`")
-                             for l in om.group(1).split("\n") if l.strip()]
+                u["owns"] = [_plan_path(l) for l in om.group(1).split("\n") if l.strip()]
             u["fields"]["owns"] = u["owns"] or None
             im = re.search(fill(ps["list_field"], name="inputs"), body, re.M)
-            u["inputs"] = [l.strip().lstrip("-").strip().strip("`")
-                           for l in im.group(1).split("\n") if l.strip()] if im else []
+            u["inputs"], u["input_state"] = [], {}
+            for l in (im.group(1).split("\n") if im else []):
+                if not l.strip():
+                    continue
+                # advisor/F-203 (v0.7.7): `<path> @wave-<n>` names the STATE read
+                raw = l.strip().lstrip("-").strip().strip("`").strip()
+                qm = re.match(ps["input_state_qualifier"], raw) if ps.get("input_state_qualifier") else None
+                pth = _plan_path(qm.group(1) if qm else raw)
+                u["inputs"].append(pth)
+                if qm:
+                    u["input_state"][pth] = int(qm.group(2))
             for f, spec in ps["unit_fields"].items():
                 if f == "owns":
                     continue
@@ -3140,6 +4186,14 @@ def _parse_plan(path):
                 plan["coverage"][a] = t
             header = cells
     return plan
+
+
+def _plan_path(line):
+    """One owns:/inputs: list entry → its path: list dash, backticks and a
+    trailing '/' removed (advisor/F-201: `data/sets/` and `data/sets`
+    are one directory)."""
+    v = line.strip().lstrip("-").strip().strip("`").strip()
+    return v.rstrip("/") if len(v) > 1 else v
 
 
 def _static_prefix(glob):
@@ -3251,23 +4305,117 @@ def gate_8(run_id, boundary=None):
                             % (os.path.relpath(path, ROOT), ln_no, ps["contracts_section"],
                                ln.strip()[:70], extra))
     files = tracked_files()
+    notes = []       # advisory lines printed with the verdict, never blocking
+    own_notes = []
 
     # (a) ownership: no overlap, no ORCH-owned file claimed
     expanded = {}
+    # ADV-R15a-06 (R15b): the confinement compared PATTERN against PATTERN, so
+    # the entry that claims the most — the run directory itself, or a glob in
+    # the tail (`runs/<run>/*`, `…/H*`, `…/re*/U2.md`) — met neither the refusal
+    # nor the note. Each protected path is instantiated for THIS run and the
+    # entry is graded against the concrete path it would reach.
+    def _inst(pat):
+        return pat.replace("*", run_id or "x", 1).replace("*", "01")
+    def _reaches(entry, concrete):
+        e = entry.rstrip("/")
+        return fnmatch.fnmatch(concrete, e) or concrete.startswith(e + "/")
+    runs_root = P["runs_dir"].rstrip("/")
+    def _unit_paths(uid):
+        return ["%s/%s/reports/%s.md" % (runs_root, run_id, uid),
+                "%s/%s/reports/%s-verify.md" % (runs_root, run_id, uid),
+                "%s/%s/evidence/%s/x" % (runs_root, run_id, uid)]
     for u in plan["units"]:
         if not u["owns"]:
             msgs.append("%s declares no owns: path list" % u["id"])
         s = set()
         for g in u["owns"]:
+            gsegs = g.rstrip("/").split("/")
+            if g.startswith("/") or "." in gsegs or ".." in gsegs:
+                msgs.append("%s: %s owns '%s', which is not a plain repo-relative path — a leading "
+                            "`/` or `./` or a `..` segment is read by no ownership check as the "
+                            "path it reaches; write the path as git lists it (ADV-R15a-06)"
+                            % (rel, u["id"], g))
+                continue
             for f in files:
                 if fnmatch.fnmatch(f, g) or f.startswith(g.rstrip("*").rstrip("/") + "/"):
                     s.add(f)
             for orch in ps["orch_owned_paths"]:
-                if fnmatch.fnmatch(g, orch) or fnmatch.fnmatch(orch, g) or \
+                # advisor/F-201: the entry is graded as a file AND as a
+                # directory — `runs/<id>/orch` (no slash) used to pass where
+                # `runs/<id>/orch/` was refused.
+                if fnmatch.fnmatch(g, orch) or fnmatch.fnmatch(g + "/", orch) or \
+                        fnmatch.fnmatch(orch, g) or \
                         _static_prefix(g) and fnmatch.fnmatch(orch, g + "*"):
                     msgs.append("%s claims ORCH-owned path '%s' (matches %s)"
                                 % (u["id"], g, orch))
+                elif run_id and _reaches(g, _inst(orch)):
+                    msgs.append("%s claims ORCH-owned path '%s' (it reaches %s, %s) — a unit "
+                                "writes only its own reports/%s.md and evidence/%s/ under the run "
+                                "(FORMATS §9; ADV-R15a-06)"
+                                % (u["id"], g, _inst(orch), orch, u["id"], u["id"]))
+                    break
+            # prodsim/F-131 (v0.7.7): a delta verifier's report and captures are
+            # nobody's unit output — declarable as an input, never claimable.
+            for dv in ps.get("delta_verifier_paths") or []:
+                if fnmatch.fnmatch(g, dv) or fnmatch.fnmatch(g + "/", dv) or \
+                        (run_id and _reaches(g, _inst(dv))):   # ADV-R15a-06
+                    msgs.append("%s: %s owns '%s', which is a plan amendment's delta-verifier "
+                                "path (%s) — nobody's unit output: drop it from owns:, and "
+                                "declare it under inputs: if the unit reads it (prodsim/F-131)"
+                                % (rel, u["id"], g, dv))
+                    break
+            # engine/F-127 (v0.7.7): FORMATS §9 — under runs/ a unit writes its
+            # OWN run's reports/<unit>*.md and evidence/<unit>/, nothing else.
+            # Refused: another literal run's tree, the archive, a reserved
+            # lane directory, another unit's report or evidence. A same-run
+            # path outside reports/evidence is reported, not refused: signed
+            # plans carry them (findings/ files, shared evidence directories)
+            # and --boundary re-grades ownership on signed plans.
+            segs = g.split("/")
+            if segs[0] == P["runs_dir"].rstrip("/") and len(segs) > 1:
+                run_seg, tail = segs[1], "/".join(segs[2:])
+                reserved = set(F["runs_layout"].get("reserved_dirs") or [])
+                if any(ch in run_seg for ch in "*?["):
+                    own_notes.append("%s '%s' (a glob in the run segment)" % (u["id"], g))
+                elif run_seg != run_id:
+                    msgs.append("%s: %s owns '%s', which is under %s — %s, not this run (%s). A "
+                                "unit writes only runs/%s/reports/%s.md and runs/%s/evidence/%s/ "
+                                "(FORMATS §9): drop the entry, or declare the path under inputs: "
+                                "if the unit only reads it (engine/F-127)"
+                                % (rel, u["id"], g, "/".join(segs[:2]),
+                                   "a reserved directory" if run_seg in reserved
+                                   else "another run's tree",
+                                   run_id, run_id, u["id"], run_id, u["id"]))
+                else:
+                    um = re.match(ps["unit_run_segment"], tail) if ps.get("unit_run_segment") else None
+                    if um and um.group(1) != u["id"]:
+                        msgs.append("%s: %s owns '%s', which is %s's report or evidence — a unit "
+                                    "writes only its own reports/%s.md and evidence/%s/ (FORMATS "
+                                    "§9): give the path to %s, or declare it under inputs: "
+                                    "(engine/F-127)"
+                                    % (rel, u["id"], g, um.group(1), u["id"], u["id"], um.group(1)))
+                    elif next((o for o in plan["units"] if o["id"] != u["id"] and any(
+                            _reaches(g, c) for c in _unit_paths(o["id"]))), None) is not None:
+                        other = next(o["id"] for o in plan["units"] if o["id"] != u["id"] and any(
+                            _reaches(g, c) for c in _unit_paths(o["id"])))
+                        msgs.append("%s: %s owns '%s', which reaches %s's report or evidence — a "
+                                    "unit writes only its own reports/%s.md and evidence/%s/ "
+                                    "(FORMATS §9): narrow the entry to this unit's own paths "
+                                    "(engine/F-127, ADV-R15a-06)"
+                                    % (rel, u["id"], g, other, u["id"], u["id"]))
+                    elif not um and tail and not any(
+                            fnmatch.fnmatch(g, o) or fnmatch.fnmatch(g + "/", o)
+                            for o in ps["orch_owned_paths"]):
+                        own_notes.append("%s '%s'" % (u["id"], g))
         expanded[u["id"]] = (s, u["owns"])
+    if own_notes:
+        notes.append("note: %d owns: entr%s under %s/ outside the owning unit's own "
+                     "reports/<unit>*.md and evidence/<unit>/ (FORMATS §9) — not refused in this "
+                     "release, reported so the next plan homes them: %s%s (engine/F-127)"
+                     % (len(own_notes), "y is" if len(own_notes) == 1 else "ies are",
+                        P["runs_dir"].rstrip("/"), "; ".join(own_notes[:3]),
+                        " …" if len(own_notes) > 3 else ""))
     ids = [u["id"] for u in plan["units"]]
     for i in range(len(ids)):
         for j in range(i + 1, len(ids)):
@@ -3311,8 +4459,63 @@ def gate_8(run_id, boundary=None):
         except (TypeError, ValueError):
             d = 0
         return d if d > _wave(u) else _wave(u)
-    orch_globs = list(ps["orch_owned_paths"])
-    orch_inputs = []   # (unit, path): checked for existence on int at --boundary
+    # advisor/F-202 + prodsim/F-126 + engine/F-139 (v0.7.7): ONE model for a
+    # re-dispatched producer. It has two passes, and they are told apart per
+    # PATH, not per unit: a path that already EXISTS — tracked at HEAD or
+    # present on wow/<run>/int — is an output of the first pass and is
+    # available from `wave:`; a path of that unit that exists nowhere yet can
+    # only be written by the re-dispatch and is available from
+    # `dispatched_at_wave:` (ADV-R12-07's fail-safe reading, confined to the
+    # new output it was written for). The old rule moved EVERY output of the
+    # unit to the re-dispatch wave, so each consumer that had already run on
+    # the first pass was refused and no value of the field passed — the
+    # re-dispatch P3 prescribes was unexpressible in three repos.
+    int_ref = fill(F["branch_patterns"]["int_ref"], run_id=run_id)
+    file_set = set(files)
+    _int = {}
+
+    def _int_exists():
+        if "exists" not in _int:
+            _int["exists"] = bool(git("rev-parse", "--verify", "--quiet", int_ref).strip())
+        return _int["exists"]
+
+    def _int_files():
+        if "files" not in _int:
+            _int["files"] = [f for f in git("ls-tree", "-r", "--name-only", int_ref).split("\n")
+                             if f.strip()] if _int_exists() else []
+        return _int["files"]
+
+    def _on_int(pth):
+        if not _int_exists():
+            return False
+        if any(ch in pth for ch in "*?["):
+            return any(fnmatch.fnmatch(f, pth) for f in _int_files())
+        return bool(git("cat-file", "-e", "%s:%s" % (int_ref, pth), rc=True))
+
+    def _exists_now(pth):
+        """Tracked at HEAD or on the run's int branch — as a file, a directory
+        with a tracked file under it, or a glob that matches one."""
+        if any(ch in pth for ch in "*?["):
+            return any(fnmatch.fnmatch(f, pth) for f in files) or _on_int(pth)
+        return pth in file_set or any(f.startswith(pth + "/") for f in files) or _on_int(pth)
+
+    def _redispatched(v):
+        return _consumes_at(v) != _wave(v)
+
+    def _avail(v, pth):
+        """The wave from which producer v's `pth` is on a consumer's tree."""
+        if not _redispatched(v) or _exists_now(pth):
+            return _wave(v)
+        return _consumes_at(v)
+
+    def _wave_txt(v):
+        return "wave %d%s" % (_wave(v), ", re-dispatched at wave %d" % _consumes_at(v)
+                              if _redispatched(v) else "")
+    # prodsim/F-131 (v0.7.7): producers that are no unit — ORCH records
+    # (prodsim/F-108) and a plan amendment's delta verifier (report+captures).
+    producerless = [(og, "ORCH-owned") for og in ps["orch_owned_paths"]] + \
+                   [(dg, "delta-verifier") for dg in ps.get("delta_verifier_paths") or []]
+    orch_inputs = []   # (unit, path, kind): checked for existence on int at --boundary
     for u in plan["units"]:
         d = u["fields"].get("dispatched_at_wave")
         if d and _consumes_at(u) == _wave(u):
@@ -3323,8 +4526,28 @@ def gate_8(run_id, boundary=None):
             # prodsim/F-108 (v0.7.5): an input under an ORCH-owned glob has no
             # producer UNIT by design — it is accepted here and its existence
             # on int is the wave boundary's question (--boundary).
-            if any(fnmatch.fnmatch(inp, og) for og in orch_globs):
-                orch_inputs.append((u, inp))
+            kind = next((k for g_, k in producerless
+                         if fnmatch.fnmatch(inp, g_) or fnmatch.fnmatch(inp + "/", g_)), None)
+            if kind:
+                orch_inputs.append((u, inp, kind))
+                continue
+            # advisor/F-203 (v0.7.7): `<path> @wave-<n>` declares the STATE the
+            # unit reads — the file as it stands on the tree cut at wave n,
+            # whoever owns the path now. The owner's wave is not consulted.
+            qn = (u.get("input_state") or {}).get(inp)
+            if qn is not None:
+                if qn >= _consumes_at(u):
+                    msgs.append("%s: %s (cut at wave %d) declares input '%s @wave-%d' — the state "
+                                "named is not from a STRICTLY LOWER wave than the unit's own cut, "
+                                "so it cannot be on the unit's branch: name a lower wave, or move "
+                                "the unit (advisor/F-203)"
+                                % (rel, u["id"], _consumes_at(u), inp, qn))
+                elif not _exists_now(inp):
+                    msgs.append("%s: %s declares input '%s @wave-%d' — declared as of wave %d but "
+                                "the path is not tracked at HEAD and not on %s: a state qualifier "
+                                "names a file that already exists; an input still to be written "
+                                "is declared bare and needs a lower-wave producer (advisor/F-203)"
+                                % (rel, u["id"], inp, qn, qn, int_ref))
                 continue
             producers = [v for v in plan["units"] if v["id"] != u["id"]
                          and any(fnmatch.fnmatch(inp, o) or inp == o
@@ -3335,59 +4558,103 @@ def gate_8(run_id, boundary=None):
                 msgs.append("%s declares input '%s' that NO other unit owns — the input has "
                             "no producer, so the executor meets a missing path and the good "
                             "outcome is only a park (F-58; an ORCH-written record is declarable "
-                            "when it sits under an ORCH-owned path, prodsim/F-108)" % (u["id"], inp))
-            # ADV-R12-07 (R12b): a producer re-dispatched at a later boundary
-            # makes its outputs available THERE — the fail-safe reading, so a
-            # same-wave consumer of its new output is refused (F-58's case).
-            elif not any(_consumes_at(v) < _consumes_at(u) for v in producers):
-                msgs.append("%s (wave %d%s) declares input '%s' produced by %s (wave %d) — not "
+                            "when it sits under an ORCH-owned path, prodsim/F-108; a delta "
+                            "verifier's report or evidence/AM-<nn>/ capture likewise, "
+                            "prodsim/F-131)" % (u["id"], inp))
+                continue
+            deliver = [v for v in producers if _avail(v, inp) < _consumes_at(u)]
+            if not deliver:
+                v0 = producers[0]
+                if _redispatched(v0) and not _exists_now(inp):
+                    why = (" — '%s' exists neither at HEAD nor on %s, so only %s's re-dispatch can "
+                           "write it and it counts from wave %d: move the consumer to a later "
+                           "wave; an output of %s's first pass is one that already exists "
+                           "(advisor/F-202, prodsim/F-126, engine/F-139)"
+                           % (inp, int_ref, v0["id"], _consumes_at(v0), v0["id"]))
+                elif _exists_now(inp):
+                    why = (" — the path exists now: if the unit reads the state it has at a lower "
+                           "wave, declare `%s @wave-<n>` (advisor/F-203)" % inp)
+                else:
+                    why = ""
+                msgs.append("%s (wave %d%s) declares input '%s' produced by %s (%s) — not "
                             "a STRICTLY LOWER wave, so the input cannot be on the consumer's "
                             "branch under the wave-cut model (F-58: the same-wave-producer "
-                            "case adversarial review missed twice)"
+                            "case adversarial review missed twice)%s"
                             % (u["id"], _wave(u),
                                ", consuming at wave %d" % _consumes_at(u)
                                if _consumes_at(u) != _wave(u) else "",
-                               inp, producers[0]["id"], _consumes_at(producers[0])))
+                               inp, v0["id"], _wave_txt(v0), why))
+            else:
+                for v in deliver:
+                    # cut at the SAME boundary as the producer's re-dispatch:
+                    # the consumer gets the first pass, never the re-dispatch.
+                    if _redispatched(v) and _consumes_at(v) == _consumes_at(u):
+                        notes.append("note: %s is cut at wave %d, the boundary %s is re-dispatched "
+                                     "at — it reads '%s' as %s's wave-%d pass left it; a consumer "
+                                     "of what the re-dispatch writes belongs at a later wave "
+                                     "(advisor/F-202, prodsim/F-126, engine/F-139)"
+                                     % (u["id"], _consumes_at(u), v["id"], inp, v["id"], _wave(v)))
     if boundary is not None:
         try:
             bwave = int(boundary)
         except ValueError:
             return False, ["--boundary takes a wave number"]
-        int_ref = fill(F["branch_patterns"]["int_ref"], run_id=run_id)
         checked = 0
-        int_exists = bool(git("rev-parse", "--verify", "--quiet", int_ref).strip())
-        for u, inp in orch_inputs:
+        int_exists = _int_exists()
+        for u, inp, kind in orch_inputs:
             if _consumes_at(u) != bwave:
                 continue
             checked += 1
+            fid = "prodsim/F-108" if kind == "ORCH-owned" else "prodsim/F-131"
             if not int_exists:
-                msgs.append("%s is cut at wave %d and declares ORCH-owned input '%s', but the "
+                msgs.append("%s is cut at wave %d and declares %s input '%s', but the "
                             "integration branch %s does not exist yet — cut int from the run base "
-                            "first (P3 branch model), then write the record there (prodsim/F-108)"
-                            % (u["id"], bwave, inp, int_ref))
+                            "first (P3 branch model), then write the record there (%s)"
+                            % (u["id"], bwave, kind, inp, int_ref, fid))
                 continue
-            if not git("cat-file", "-e", "%s:%s" % (int_ref, inp), rc=True):
-                msgs.append("%s is cut at wave %d and declares ORCH-owned input '%s', which does "
-                            "not exist on %s — the ORCH writes the record BEFORE the consuming "
-                            "wave is cut, or the dispatch is held (prodsim/F-108)"
-                            % (u["id"], bwave, inp, int_ref))
-        boundary_note = ["boundary %d: %d ORCH-owned input(s) checked on %s" % (bwave, checked, int_ref)]
+            if not _on_int(inp):
+                msgs.append("%s is cut at wave %d and declares %s input '%s', which does "
+                            "not exist on %s — the %s BEFORE the consuming "
+                            "wave is cut, or the dispatch is held (%s)"
+                            % (u["id"], bwave, kind, inp, int_ref,
+                               "ORCH writes the record" if kind == "ORCH-owned"
+                               else "delta verifier's output is merged to int", fid))
+        boundary_note = ["boundary %d: %d ORCH-owned or delta-verifier input(s) checked on %s"
+                         % (bwave, checked, int_ref)]
     else:
         boundary_note = []
 
     # platform/F-97 (v0.7.5): reads-vs-declarations — every repo path a task's
     # Action/Verify names must exist or be produced by someone the wave order
     # can deliver; every id a clause names must be allocated somewhere.
-    rl_cfg = ps.get("reads_lint")
-    if rl_cfg and plan["units"]:
+    reads_fmt = ps.get("reads_lint")
+    if reads_fmt and plan["units"]:
         # DEV-R12-09 (R12b): like GATE-13 (F-107), a SIGNED plan's rows are
         # frozen — only rows added or changed since the signing commit are
         # linted; an uncommitted signature freezes nothing.
         frozen_rows = _signed_frozen_rows(rel)
         tracked = set(files)
         top_dirs = set(f.split("/", 1)[0] for f in files if "/" in f)
-        top_dirs |= set(d for d in os.listdir(ROOT) if os.path.isdir(rp(d)) and not d.startswith("."))
-        path_tok = re.compile(rl_cfg["path_token"])
+        # advisor/F-201 cause 3 (v0.7.7): a path is linted when its first
+        # segment is a directory of the repo — and "of the repo" was read off
+        # the WORKING TREE, so (i) a directory the run itself will create
+        # (named by a unit's owns:/inputs:) was no directory at G2 and every
+        # path under it was skipped — the lint was vacuous at the moment it
+        # was written for — and (ii) an untracked, git-ignored build directory
+        # (target/, after a build) flipped a green plan red. The plan's own
+        # declarations now count as directories; ignored ones do not.
+        for u_ in plan["units"]:
+            for g_ in list(u_["owns"]) + list(u_.get("inputs") or []):
+                if "/" in g_ and not any(ch in g_.split("/", 1)[0] for ch in "*?["):
+                    top_dirs.add(g_.split("/", 1)[0])
+        on_disk = set(d for d in os.listdir(ROOT) if os.path.isdir(rp(d)) and not d.startswith("."))
+        on_disk -= top_dirs
+        if on_disk:
+            ignored = set(x.rstrip("/") for x in
+                          git("check-ignore", *sorted(d + "/" for d in on_disk)).split("\n") if x.strip())
+            top_dirs |= on_disk - ignored
+        path_tok = re.compile(reads_fmt["path_token"])
+        punct = reads_fmt.get("trailing_punct") or ""
         run_prefix = P["runs_dir"].rstrip("/") + "/" + run_id + "/"
         plan_txt = read(path)
         run_txt = ""
@@ -3406,38 +4673,61 @@ def gate_8(run_id, boundary=None):
         accept = F["verify_lint"]["accept_marker"]
         reported = set()
 
+        def _tok(m):
+            return m.group(1).strip("`'\"").rstrip(punct)
+
         def _owned_by(u, pth):
             return any(fnmatch.fnmatch(pth, o) or pth == o
                        or (_static_prefix(o) and pth.startswith(_static_prefix(o) + "/"))
                        for o in u["owns"])
+
+        def _declared_input(u, pth):
+            # a path under a declared directory input is declared (class of
+            # prodsim/F-131: `inputs: runs/<id>/evidence/AM-12` + a named file)
+            return any(pth == i or pth.startswith(i + "/") or fnmatch.fnmatch(pth, i)
+                       for i in (u.get("inputs") or []))
         for u in plan["units"]:
             for t in u["tasks"]:
                 cells_txt = " ".join(x for x in (t.get("action") or "", t.get("verify") or ""))
-                if accept in cells_txt:
-                    continue
+                # advisor/F-204 (v0.7.7): the marker exempts the paths and ids
+                # written AFTER it in the row — not the row. `if accept in
+                # cells_txt: continue` let one marker for a build-output path
+                # hide every other undeliverable path and unallocated id.
+                marker_tail = _marker_tail(t)
+                ex_paths = set(_tok(m) for m in path_tok.finditer(marker_tail))
+                ex_dirs = tuple(x for x in ex_paths if x.endswith("/"))
+                has_marker = accept in " ".join(
+                    (t.get(k) or "") for k in ("action", "verify", "nonvac"))
+                unnamed = (" — the row carries '%s' and does not name this after it: the marker "
+                           "exempts only the paths and ids it names (advisor/F-204)" % accept
+                           ) if has_marker else ""
                 if frozen_rows is not None and frozen_rows.get(t["id"]) == (
                         (t.get("verify") or "").strip(), (t.get("nonvac") or "").strip(),
                         (t.get("action") or "").strip()):
                     continue   # DEV-R12-09: signed at G2 and unchanged since
                 for pm in path_tok.finditer(cells_txt):
-                    pth = pm.group(1).strip("`'\"")
+                    pth = _tok(pm)
                     if pth.split("/", 1)[0] not in top_dirs or "*" in pth or pth.endswith("/"):
                         continue
+                    if pth in ex_paths or (ex_dirs and pth.startswith(ex_dirs)):
+                        continue   # advisor/F-204: named after the marker
                     if (t["id"], pth) in reported:
                         continue   # ADV-R12-09c: once per (task, path)
                     if pth in tracked or os.path.exists(rp(pth)):
                         continue
-                    if _owned_by(u, pth) or pth in (u.get("inputs") or []):
+                    if _owned_by(u, pth) or _declared_input(u, pth):
                         continue
                     # a unit's own reports/evidence, or a LOWER-wave unit's
                     # (ADV-R12-09b: delivered by the branch model like owns:)
                     rm_ = re.search(r"/(?:reports|evidence)/(U[1-9][0-9]*)(?:[-./]|$)", pth)
                     if pth.startswith(run_prefix) and rm_:
                         who = rm_.group(1)
-                        if who == u["id"] or any(v["id"] == who and _consumes_at(v) < _consumes_at(u)
+                        # advisor/F-202 + prodsim/F-126 + engine/F-139: the same
+                        # per-path availability the inputs rule reads (_avail)
+                        if who == u["id"] or any(v["id"] == who and _avail(v, pth) < _consumes_at(u)
                                                  for v in plan["units"]):
                             continue
-                    if any(_owned_by(v, pth) and _consumes_at(v) < _consumes_at(u)
+                    if any(_owned_by(v, pth) and _avail(v, pth) < _consumes_at(u)
                            for v in plan["units"] if v["id"] != u["id"]):
                         continue
                     reported.add((t["id"], pth))
@@ -3445,9 +4735,9 @@ def gate_8(run_id, boundary=None):
                                 "deliver: not tracked at HEAD, not under this unit's owns:/inputs:, "
                                 "not owned by a lower-wave unit — a clause pointing at nothing "
                                 "survives review and fails at execution; declare it, or accept "
-                                "deliberately with '%s <reason>' (platform/F-97)"
-                                % (u["id"], t["id"], pth, accept))
-                for kind in rl_cfg["id_kinds"]:
+                                "THIS path deliberately with '%s %s — <reason>' (platform/F-97)%s"
+                                % (u["id"], t["id"], pth, accept, pth, unnamed))
+                for kind in reads_fmt["id_kinds"]:
                     pat = F["ids"][kind].strip("^$")
                     for im in re.finditer(pat, cells_txt):
                         rid = im.group(0)
@@ -3456,10 +4746,12 @@ def gate_8(run_id, boundary=None):
                                          if t["id"] not in ln)
                         if re.search(r"(?<![\w-])" + re.escape(rid) + r"(?![\w-])", rest):
                             continue
+                        if re.search(r"(?<![\w-])" + re.escape(rid) + r"(?![\w-])", marker_tail):
+                            continue   # advisor/F-204: named after the marker
                         msgs.append("%s task %s names %s and nothing in the plan or the run tree "
                                     "allocates it — an id a clause references is a row somewhere, "
-                                    "or the clause points at nothing (platform/F-97)"
-                                    % (u["id"], t["id"], rid))
+                                    "or the clause points at nothing (platform/F-97)%s"
+                                    % (u["id"], t["id"], rid, unnamed))
 
     # (c) every auto task has a verify command, in the column the header names
     empty = set(x.strip().lower() for x in ps["task_verify_empty"])
@@ -3468,7 +4760,8 @@ def gate_8(run_id, boundary=None):
             msgs.append("%s task table has no '%s' column (plan_schema.task_table_columns)"
                         % (u["id"], c))
         for g in u["owns"]:
-            if fnmatch.fnmatch(g, fill(F["runs_layout"]["reports"], run_id="*") + "*") and \
+            if (fnmatch.fnmatch(g, fill(F["runs_layout"]["reports"], run_id="*") + "*")
+                    or fnmatch.fnmatch(g + "/", fill(F["runs_layout"]["reports"], run_id="*") + "*")) and \
                     not any(fnmatch.fnmatch(g, w) for w in ps["agent_writable_paths"]):
                 msgs.append("%s owns '%s' under reports/ but it is not an AGENT-writable path "
                             "(%s) — FORMATS §9" % (u["id"], g, ", ".join(ps["agent_writable_paths"])))
@@ -3546,12 +4839,20 @@ def gate_8(run_id, boundary=None):
             for ac, tasks in plan["coverage"].items():
                 if tasks.strip().lower() in empty:
                     msgs.append("coverage matrix maps %s to no task" % ac)
-    return (len(msgs) == 0), msgs + boundary_note + _subject_note("GATE-8", len(plan["units"]))
+    return (len(msgs) == 0), msgs + notes + boundary_note + _subject_note("GATE-8", len(plan["units"]))
 
 
 # --------------------------------------------------------------------------
 # GATE-9 — gate-closure record
 # --------------------------------------------------------------------------
+def _spec_successor(spec_rel):
+    """`<stem>-v<N>.md` → `<stem>-v<N+1>.md` (stem split at the RIGHTMOST
+    -v<N>.md, numeric — prodsim/F-76), or None when the name carries no
+    version. The one place the successor of a spec file is computed."""
+    sm = re.match(r"^(.*)-v([0-9]+)\.md$", spec_rel or "")
+    return "%s-v%d.md" % (sm.group(1), int(sm.group(2)) + 1) if sm else None
+
+
 def _governing_artifact(gate, run_id, spec):
     jm = F["jira_mapping"]
     kind = jm["closing_gates"].get(gate)
@@ -3585,9 +4886,8 @@ def _governing_artifact(gate, run_id, spec):
                         # wrong file, must not close G4; that is F-15's own
                         # bug one door over). Stem split at the RIGHTMOST
                         # -v<N>.md, numeric compare.
-                        sm = re.match(r"^(.*)-v([0-9]+)\.md$", m.group(1))
-                        if sm:
-                            nxt = "%s-v%d.md" % (sm.group(1), int(sm.group(2)) + 1)
+                        nxt = _spec_successor(m.group(1))
+                        if nxt:
                             if os.path.isfile(rp(nxt)):
                                 head2 = "\n".join(read(rp(nxt)).split("\n")[:jm["header_lines"]])
                                 if not re.search(r"^status:\s*blocked-draft", head2, re.M):
@@ -3599,9 +4899,206 @@ def _governing_artifact(gate, run_id, spec):
     return None
 
 
+def _signed_records(txt):
+    """engine/F-123 + engine/F-162 + prodsim/F-119 (v0.7.7): EVERY `signed:`
+    record in the header window, in file order. A spec reconciled in place
+    carries its G1 record and its G4 record; every reader took 'the record' to
+    be the first match, which made header order silently load-bearing (G4
+    could not close below G1, and a record listed first reset the drift
+    baseline). One reader, used by GATE-9 and GATE-13."""
+    jm = F["jira_mapping"]
+    # ADV-R15b-03 (R15b): read on MENTION-MASKED text — reading every record
+    # (not only the first) turned a fenced EXAMPLE of a G4 line in the header
+    # into the closing record. A fenced block and an HTML comment are mention
+    # channels (line structure kept, so the window is the same 25 lines).
+    head = "\n".join(_signed_view(txt).split("\n")[:jm["header_lines"]])
+    return list(re.finditer(jm["signoff_record"], head, re.M))
+
+
+def _signed_view(txt):
+    """The text signature records are read on: fenced blocks and HTML comments
+    blanked, line count preserved (ADV-R15b-03)."""
+    return _blank_html_comments(_strip_fenced_blocks(txt or ""))
+
+
+def _record_baseline(rel, recs):
+    """The commit the signature baseline is anchored on: for each record line
+    the commit that (most recently) introduced it, and of those the OLDEST —
+    the first signature still standing in the header. Listing a newer record
+    first no longer moves the baseline (engine/F-145: a `signed: G4` line
+    placed above G1 hid an un-amended edit). '' when no record is committed."""
+    intros = []
+    for line in sorted(set(r.group(0) for r in recs)):
+        # ADV-R15b-07 (R15b): the OLDEST commit that changed the number of
+        # occurrences of the record text, not the newest — a later commit
+        # QUOTING the signature (in a code span, an AM note) became the
+        # "introducing" commit and every earlier silent edit fell out of
+        # intro..HEAD.
+        hits = [x for x in git("log", "--format=%H", "-S", line, "--", rel).split("\n") if x.strip()]
+        if hits:
+            intros.append(hits[-1])
+    if len(intros) < 2:
+        return intros[0] if intros else ""
+    order = {h: n for n, h in enumerate(
+        x for x in git("log", "--format=%H", "--", rel).split("\n") if x.strip())}
+    return max(intros, key=lambda c: order.get(c, -1))
+
+
+def _signed_norm(txt):
+    """engine/F-124 + engine/F-123 + engine/F-145 (v0.7.7): a signed artifact
+    with everything that is NOT content removed — the signature lines
+    themselves (jira_mapping.non_content_lines) and P5 step 3's archive
+    re-point of run citations (runs_layout.archive_repoint). Two versions
+    equal under this are the same contract."""
+    jm, rl = F["jira_mapping"], F["runs_layout"]
+    # ADV-R15b-02 (R15b): the first cut dropped every LINE, anywhere in the
+    # file, on which a signature pattern matched — so text appended to a
+    # `signed:` line, or a body line `status: … SIGNED …`, was "not content"
+    # and a signed spec could be widened with no AM record. Read on the
+    # mention-masked view; only the MATCHED record text is removed and the
+    # line goes only when nothing else is on it; a status line goes only when
+    # the WHOLE line is the signature status (jira_mapping.signed_status_line).
+    # No header-window test: a signature line added above shifts every line
+    # below it, and a pure record line carries no contract wherever it sits.
+    drop = [re.compile(jm[k]) for k in jm.get("non_content_lines", [])]
+    lines = (txt or "").split("\n")
+    view = _signed_view(txt).split("\n")
+    kept = []
+    for n, ln in enumerate(lines):
+        if n < len(view) and view[n] == ln:
+            rest = ln
+            for d in drop:
+                rest = d.sub("", rest)
+            if rest != ln:
+                if not rest.strip():
+                    continue
+                ln = rest
+        kept.append(ln)
+    repoint = re.compile(fill(rl["archive_repoint"], archive_dir=re.escape(rl["archive_dir"])))
+    runs = P["runs_dir"].rstrip("/")
+    return repoint.sub(lambda m: "%s%s/%s/" % (m.group(1), runs, m.group(2)), "\n".join(kept))
+
+
+def _tokenless_g4(gate, run_id, a, recs, plan_rel):
+    """ADV-R16-02 (R16b): `--gate G4 --run <id>` on a header in which NO record
+    names G4. DOC-R15-02 counted `signed:` records of any kind then and now;
+    the count closed G4 on the G1 line whenever the G1 line and the PLAN
+    signature shared a commit, whenever a `signed: G1` / `signed: G2` /
+    duplicate line was added later, and whenever the PLAN carried no
+    signature — and printed "the G4 record" for a record that was not one.
+    A count cannot say WHICH gate a tokenless line signs, so the rule is now
+    read off the artifact: G4 closes a run on a `signed: G4` record. ONE
+    legacy shape stays green, and it must be established positively — the
+    file is the v<N+1> this run's reconciliation minted, carrying its one
+    close line:
+      (1) the header has exactly ONE `signed:` record;
+      (2) the file is the successor (v<N+1>) of the spec the run's PLAN names;
+      (3) that one record does not also stand in the predecessor's header (a
+          copy of v<N> that carried the G1 line over is not a close);
+      (4) the file did not exist before the run's PLAN was signed (git: absent
+          from the parent of _run_window_anchor — "added, not modified, since").
+    Anything else is refused with the one remedy: the token.
+    Returns (refusal or None, note or None)."""
+    rec = recs[0].group(0) if recs else ""
+    planned, nxt = None, None
+    if plan_rel:
+        pm = re.search(F["plan_schema"]["spec_header"], read(rp(plan_rel)), re.M)
+        planned = os.path.normpath(pm.group(1)) if pm else None
+        nxt = _spec_successor(planned)
+    here = os.path.normpath(a)
+    why = None
+    if len(recs) != 1:
+        why = ("its header carries %d `signed:` records (%s) and which of them — if any — is this "
+               "run's close cannot be read from the file"
+               % (len(recs), ", ".join(r.group(1) or "tokenless" for r in recs)))
+    elif planned is None:
+        why = ("run %s's PLAN is missing or names no `spec:` — whether %s is the version this run "
+               "minted cannot be read" % (run_id, a))
+    elif here == planned:
+        why = ("%s is the spec run %s's PLAN was signed against, not a version this run minted — "
+               "its one tokenless record may be the sign-off the plan was made under (G1) or an "
+               "earlier iteration's close" % (a, run_id))
+    elif here != nxt:
+        why = ("%s is not %s, the version this run's reconciliation mints from the PLAN's "
+               "`spec: %s`" % (a, nxt or "a v<N+1>", planned))
+    anchor = _run_window_anchor(run_id) if why is None else ""
+    if why is None:
+        prev = read(rp(planned)) or (git("show", "%s:%s" % (anchor, planned)) if anchor else "")
+        if " ".join(rec.split()) in [" ".join(r.group(0).split()) for r in _signed_records(prev)]:
+            why = ("its one record `%s` also stands in %s's header — the predecessor's sign-off "
+                   "carried over by the copy, not this run's close" % (rec, planned))
+    if why is None and anchor and git("ls-tree", "--name-only", "%s~1" % anchor, "--", a).strip():
+        why = ("%s already existed before run %s's PLAN was signed (commit %s) — it is not a "
+               "version this run produced" % (a, run_id, anchor[:7]))
+    if why is not None:
+        return ("%s cannot close run %s against %s: no record in its header names %s, and %s. "
+                "Add the gate token: `signed: %s <date> ev:jira{KEY-nn}` — a further header line, "
+                "in any order; when this run's close line is already there WITHOUT the token (the "
+                "pre-0.7.7 P4 Close wording), put the token on that line (`signed: <date> …` → "
+                "`signed: %s <date> …`): a signature line is not content, no AM record is owed "
+                "(ADV-R16-02, DOC-R15-02, prodsim/F-119)"
+                % (gate, run_id, a, gate, why, gate, gate)), None
+    return None, ("%s closes on a legacy TOKENLESS record: %s is the v<N+1> run %s added%s, its "
+                  "header carries exactly one `signed:` record and that record is not in %s's "
+                  "header. NOT PROVED: that the one line signs %s — only the token says so; new "
+                  "sign-offs carry it (ADV-R16-02)"
+                  % (gate, a, run_id,
+                     " (absent before %s)" % anchor[:7] if anchor else
+                     " (its PLAN is not committed, so 'added by this run' was not checked)",
+                     planned, gate))
+
+
+def _iteration_binding(gate, run_id, a, recs):
+    """prodsim/F-119 face 2 (v0.7.7): on a spec reconciled in place, the
+    PREVIOUS iteration's `signed: G4` line satisfied the next iteration's G4
+    close. Count-and-compare, no format change: the header must carry more
+    <gate>-token records now than at the commit where the run's PLAN was
+    first signed. Returns (refusal or None, note or None); for a header that
+    names the gate, every case the comparison cannot be made is a note, never
+    a refusal. A header with NO record naming the gate is _tokenless_g4's
+    (ADV-R16-02): refused unless it is the one legacy shape."""
+    jm = F["jira_mapping"]
+    n_now = sum(1 for r in recs if r.group(1) == gate)
+    plan_tpl = fill(F["plan_schema"]["file"], run_id=run_id)
+    plan_rel = _resolve_target(plan_tpl)
+    skip = "%s iteration binding not checked: %%s (prodsim/F-119)" % gate
+    if plan_rel is not None and _walk_archived(plan_rel):
+        return None, skip % ("run %s is archived — a closed run is not re-graded" % run_id)
+    if not n_now:
+        return _tokenless_g4(gate, run_id, a, recs, plan_rel)
+    if plan_rel is None or not _signed_records(read(rp(plan_rel))):
+        return None, skip % ("run %s's PLAN carries no signed: record" % run_id)
+    shas = [x for x in git("log", "--format=%H", "--no-renames", "-G", jm["signoff_line_grep"],
+                           "--", *_archive_rewrites(plan_tpl)).split("\n") if x.strip()]
+    if not shas:
+        return None, skip % ("the PLAN's signed: record is not committed yet")
+    g2 = shas[-1]
+
+    def _count(ref):
+        return sum(1 for r in _signed_records(git("show", "%s:%s" % (ref, a)))
+                   if r.group(1) == gate)
+    n_then = _count(g2)
+    if n_now > n_then:
+        return None, ("%s record is this iteration's: %d %s record(s) in %s when run %s's PLAN "
+                      "was signed (%s), %d now (prodsim/F-119)"
+                      % (gate, n_then, gate, a, run_id, g2[:7], n_now))
+    if n_then > _count("%s~1" % g2):
+        return None, skip % ("the %s record and the PLAN signature landed in ONE commit (%s, a "
+                             "squash) — the order of the two signatures cannot be read" % (gate, g2[:7]))
+    # ADV-R15b-06 (R15b): "all predate this run" was false for an operator who
+    # REPLACED the previous iteration's line with this run's — the count is
+    # what is compared, and the message says so.
+    return ("%s cannot close run %s against %s: no %s record added since the run's PLAN was "
+            "signed (commit %s) — the header carried %d %s record(s) then and carries %d now: "
+            "a previous iteration's sign-off does not close this one, and this run's line is "
+            "ADDED, never written over the previous one (replacing a line leaves the count "
+            "where it was); add THIS run's own `signed: %s <date> ev:jira{KEY-nn}` line to "
+            "the header (a further line, in any order) (prodsim/F-119)"
+            % (gate, run_id, a, gate, g2[:7], n_then, gate, n_now, gate)), None
+
+
 def gate_9(artifacts=None, gate=None, run_id=None, spec=None):
     jm = F["jira_mapping"]
-    pat = jm["signoff_record"]
     msgs = []
 
     if gate:
@@ -3616,9 +5113,9 @@ def gate_9(artifacts=None, gate=None, run_id=None, spec=None):
                                "(F-15)" % (gate, jm["closing_gates"][gate], run_id)]
             return False, ["%s closes against a %s artifact, and none was found — pass --spec or "
                            "--run" % (gate, jm["closing_gates"][gate])]
-        head = "\n".join(read(rp(a)).split("\n")[:jm["header_lines"]])
-        m = re.search(pat, head, re.M)
-        if not m:
+        atxt = read(rp(a))
+        recs = _signed_records(atxt)
+        if not recs:
             hint = ""
             if gate == "G4":
                 # ADV-R9-10 (v0.7.3 R9): the F-76 --spec hint fired only on the
@@ -3634,16 +5131,41 @@ def gate_9(artifacts=None, gate=None, run_id=None, spec=None):
         # sign-off satisfied any gate — a superseded spec's G1 record closed
         # G4. A token, when present, must match; legacy tokenless records
         # remain valid.
-        if m.group(1) and m.group(1) != gate:
+        # engine/F-123 + engine/F-162 + prodsim/F-119 (v0.7.7): the token is
+        # looked for among ALL the header's records, in any order — a spec
+        # reconciled in place carries G1 and G4, and reading only the first
+        # one refused the shape P4 step 3 prescribes.
+        m = next((r for r in recs if r.group(1) == gate), None) or \
+            next((r for r in recs if not r.group(1)), None)
+        if m is None:
+            tokens = []
+            for r in recs:
+                if r.group(1) not in tokens:
+                    tokens.append(r.group(1))
             hint = ""
             if gate == "G4":
-                # prodsim/F-76 fix 4: the refusal names the likely cause — the
-                # reader was debugging a true statement about the wrong file.
-                hint = ("; note G4 closes against the RECONCILED spec v<N+1>, which the plan "
-                        "does not name — if this resolved to v<N>, pass --spec with the "
-                        "reconciled spec (prodsim/F-76)")
-            return False, ["%s cannot close against %s: its record signs %s, not %s — a sign-off "
-                           "attests the gate it names (F-15)%s" % (gate, a, m.group(1), gate, hint)]
+                km = re.search(jm["kind_header"], "\n".join(atxt.split("\n")[:jm["header_lines"]]), re.M)
+                if km and km.group(1) in jm.get("reconcile_in_place_kinds", []):
+                    hint = ("; this spec is `kind: %s`, which reconciles IN PLACE (P4 step 3) — "
+                            "there is no v<N+1>: the G4 sign-off is a further `signed: G4 <date> "
+                            "ev:jira{KEY-nn}` line in THIS header, beside the %s record, in any "
+                            "order (engine/F-162)" % (km.group(1), "/".join(tokens)))
+                else:
+                    # prodsim/F-76 fix 4: the refusal names the likely cause — the
+                    # reader was debugging a true statement about the wrong file.
+                    hint = ("; note G4 closes against the RECONCILED spec v<N+1>, which the plan "
+                            "does not name — if this resolved to v<N>, pass --spec with the "
+                            "reconciled spec (prodsim/F-76)")
+            said = ("its record signs %s, not %s" % (tokens[0], gate) if len(tokens) == 1 else
+                    "its records sign %s — none signs %s" % (", ".join(tokens), gate))
+            return False, ["%s cannot close against %s: %s — a sign-off attests the gate it "
+                           "names (F-15)%s" % (gate, a, said, hint)]
+        if run_id and gate in jm.get("iteration_bound_gates", []):
+            refusal, note = _iteration_binding(gate, run_id, a, recs)
+            if refusal:
+                return False, [refusal]
+            if note:
+                msgs.append(note)
         msgs.append("%s closure record present in %s%s"
                     % (gate, a, " (gate token %s)" % m.group(1) if m.group(1) else
                        " (legacy tokenless record — new sign-offs carry the gate: "
@@ -3651,6 +5173,12 @@ def gate_9(artifacts=None, gate=None, run_id=None, spec=None):
         artifacts = artifacts or [a]
 
     unscoped = artifacts is None
+    if artifacts is not None and not gate:
+        # prodsim/F-142 (v0.7.7): a NAMED artifact that does not exist was
+        # skipped by the empty-read test below and the gate passed without it.
+        artifacts, _nn, refusals = _named_paths("gate-9", artifacts)
+        if refusals:
+            return False, refusals
     if artifacts is None:
         artifacts = matching_docs([P["specs_glob"]])
         artifacts += _untracked_matching((fill(F["plan_schema"]["file"], run_id="*"),))
@@ -3661,19 +5189,20 @@ def gate_9(artifacts=None, gate=None, run_id=None, spec=None):
             continue
         head = "\n".join(txt.split("\n")[:jm["header_lines"]])
         claims_signed = re.search(jm["signed_status_token"], head, re.M)
-        has_record = re.search(pat, head, re.M)
-        if claims_signed and not has_record:
+        recs = _signed_records(txt)
+        if claims_signed and not recs:
             msgs.append("%s claims SIGNED but has no 'signed: <date> ev:jira{KEY-nn}' record" % a)
-        if has_record and not claims_signed:
+        if recs and not claims_signed:
             msgs.append("%s carries a signed: record but its status is not SIGNED" % a)
         # F-29 (v0.6.3): real runs amend signed artifacts — legitimately, by PO
         # decision — and nothing recorded that the text changed after the
         # signature. A signed artifact modified after the commit that
         # introduced its record must carry an AM-<nn> amendment record, so a
         # PO signing at the next gate sees how much postdates the signature.
-        if has_record:
-            intro = git("log", "--format=%H", "-1", "-S", has_record.group(0), "--", a).strip()
-            after = git("log", "--format=%H", "%s..HEAD" % intro, "--", a).strip() if intro else ""
+        if recs:
+            intro = _record_baseline(a, recs)
+            after = [x for x in git("log", "--format=%H", "%s..HEAD" % intro, "--", a).split("\n")
+                     if x.strip()] if intro else []
             dirty = intro and bool(git("diff", "--name-only", "HEAD", "--", a).strip())
             if after or dirty:
                 # platform/F-71 (v0.7.4): the old test — ANY AM-<nn> anywhere
@@ -3694,26 +5223,55 @@ def gate_9(artifacts=None, gate=None, run_id=None, spec=None):
                 # licensing every subsequent silent change; F-71's own
                 # non-vacuity case: signed + one amendment + modified again
                 # with no new amendment must FAIL).
+                # engine/F-124 + engine/F-123 + engine/F-145 (v0.7.7): "the
+                # latest modification" is the latest CONTENT modification — a
+                # commit (or working-tree change) that only adds a signature
+                # line, or only re-points run citations into the archive
+                # (P5 step 3), changes no contract and is skipped; the walk
+                # goes newest → oldest to the first commit that is neither, so
+                # a silent edit followed by a signature or a re-point is
+                # still refused.
+                prev_txt, where = None, None
                 if dirty:
-                    prev_txt = git("show", "HEAD:%s" % a)
-                else:
-                    last = after.split("\n")[0]
-                    prev_txt = git("show", "%s~1:%s" % (last, a))
-                    if not prev_txt.strip() and intro:
-                        prev_txt = git("show", "%s:%s" % (intro, a))
-                base_ams = len(set(am_re.findall(prev_txt)))
-                now_ams = len(set(am_re.findall(txt)))
-                if now_ams <= base_ams:
-                    msgs.append("%s was modified after the commit that introduced its signed: "
-                                "record and its AM-<nn> count did not grow across the latest "
-                                "modification (%d before this change, %d after) — an amendment "
-                                "records THIS modification, not the document's history: add a "
-                                "record LINE `AM-%02d — <YYYY-MM-DD> — <who> — <what changed; widens "
-                                "scope: yes/no>` (only this shape counts, FORMATS §1; a citation of "
-                                "another document's AM-nn does not); the "
-                                "signature line and the text it signs are otherwise drifting "
-                                "apart with no trace (F-29, platform/F-71)"
-                                % (a, base_ams, now_ams, now_ams + 1))
+                    head_txt = git("show", "HEAD:%s" % a)
+                    if _signed_norm(head_txt) != _signed_norm(txt):
+                        prev_txt, where = head_txt, "the uncommitted change"
+                if prev_txt is None:
+                    for c in after:
+                        before = git("show", "%s~1:%s" % (c, a))
+                        if not before.strip() and intro:
+                            before = git("show", "%s:%s" % (intro, a))
+                        if _signed_norm(before) != _signed_norm(git("show", "%s:%s" % (c, a))):
+                            prev_txt, where = before, "commit %s" % c[:7]
+                            break
+                if prev_txt is not None:
+                    # prodsim/F-132 (v0.7.7, DESIGN — decided by recommendation):
+                    # a fix-forward fold of a signed amendment is recorded as a
+                    # FURTHER dated line under the same id; the count is of
+                    # record lines OR of distinct ids, whichever grew.
+                    prev_ids, now_ids = am_re.findall(prev_txt), am_re.findall(txt)
+                    grew = len(now_ids) > len(prev_ids) or len(set(now_ids)) > len(set(prev_ids))
+                    if not grew:
+                        # advisor/F-205 (v0.7.7): the suggested id was count+1,
+                        # an id that already exists whenever the document's
+                        # ids are not dense (AM-01, AM-03 → "add AM-03",
+                        # forever). The next id is this document's highest + 1
+                        # (FORMATS §1: each document numbers its own).
+                        nxt = max([int(x.rsplit("-", 1)[1]) for x in now_ids] or [0]) + 1
+                        msgs.append("%s was modified after the commit that introduced its signed: "
+                                    "record and its AM-<nn> count did not grow across the latest "
+                                    "content modification — %s (%d record line(s) before this "
+                                    "change, %d after) — an amendment "
+                                    "records THIS modification, not the document's history: add a "
+                                    "record LINE `AM-%02d — <YYYY-MM-DD> — <who> — <what changed; widens "
+                                    "scope: yes/no>` (only this shape counts, FORMATS §1; a citation of "
+                                    "another document's AM-nn does not; a repair of an existing "
+                                    "amendment may instead add a further dated line under ITS id, "
+                                    "prodsim/F-132; a signature-only commit and a pure archive "
+                                    "re-point are not modifications, engine/F-124); the "
+                                    "signature line and the text it signs are otherwise drifting "
+                                    "apart with no trace (F-29, platform/F-71, advisor/F-205)"
+                                    % (a, where, len(prev_ids), len(now_ids), nxt))
     bad = [m for m in msgs if "claims SIGNED" in m or "not SIGNED" in m or "F-29" in m]
     # platform/F-85 (v0.7.5): the registry called GATE-9 always-one-subject
     # "by design" — true of the --gate form, false of the form every sweep
@@ -3760,6 +5318,21 @@ def _walk_items(run_id):
     txt = _strip_fenced_blocks(read(rr))
     sv = F["status_vocab"]
     items = []
+    # prodsim/F-127 + prodsim/F-145 (v0.7.7): P4 step 2 makes an OPEN
+    # `## defects` row a walk item; the engine enrolled it only when its first
+    # cell was a DEF-plan id, so a run whose only open items were `VF-…`
+    # defect rows owed "no walk artifact". Section-aware: inside the defects
+    # section an OPEN row enrols by its WHOLE first cell, any id family.
+    # ACTIVE runs only — an archived run keeps the population it closed with.
+    archived = _walk_archived(rr_rel)
+    defects_re = re.compile(F["report_row_schema"]["defects_section"], re.I)
+    section = {"defects": False}
+
+    def _lines():
+        for ln in txt.splitlines():
+            if ln.lstrip().startswith("#"):     # a heading (fences are stripped above)
+                section["defects"] = bool(defects_re.match(ln.strip()))
+            yield ln
     # platform/F-98 (v0.7.5): plan-defect ids were enrolled by a bare token
     # scan over the whole RUN-REPORT — a DEF-plan in a COMPLETED row's
     # evidence cell, or the two endpoints of a range "found and repaired at
@@ -3782,7 +5355,7 @@ def _walk_items(run_id):
                 stem = ids[0].rsplit("-", 1)[0]
                 return ["%s-%02d" % (stem, n) for n in range(a, b + 1)]
         return ids
-    for kind, cells, colmap, _hdr in _table_scan(txt.splitlines()):
+    for kind, cells, colmap, _hdr in _table_scan(_lines()):
         if kind != "row" or not cells:
             continue
         status_cells = cells
@@ -3794,11 +5367,21 @@ def _walk_items(run_id):
         first_ids = _expand_first_cell(first)
         rowed_ids.update(first_ids)
         # DEV-R12-18 (R12b): a `## defects` row with status OPEN is an open
-        # defect — walkable for a DEF-plan-keyed row.
-        defect_open = bool(first_ids) and any(
-            c.strip().upper().startswith(tuple(sv.get("walkable_defect_statuses", ["OPEN"])))
+        # defect — walkable for a DEF-plan-keyed row anywhere, and (v0.7.7,
+        # prodsim/F-127) for ANY first cell inside the defects section.
+        # ADV-R15b-05 (R15b): with NO status column resolved, status_cells is
+        # the whole row and "starts with the letters OPEN" enrolled a FIXED
+        # defect described as "Open redirect on /login" — a false refusal.
+        # In a resolved status column the cell IS a status (prefix test, as
+        # before); in an unresolved row a cell is a status only when it reads
+        # as one (_status_cell_is).
+        resolved = status_cells is not cells
+        is_open = any(
+            _status_cell_is(c, tuple(sv.get("walkable_defect_statuses", ["OPEN"])), resolved)
             for c in status_cells)
-        if defect_open or any(c.strip().upper().startswith(walkable) for c in status_cells):
+        defect_open = is_open and (bool(first_ids) or
+                                   (section["defects"] and not archived and bool(first)))
+        if defect_open or any(_status_cell_is(c, walkable, resolved) for c in status_cells):
             if first_ids:
                 for rid in first_ids:
                     if rid not in items:
@@ -3811,12 +5394,106 @@ def _walk_items(run_id):
     return items
 
 
+def _status_cell_is(cell, statuses, resolved):
+    """ADV-R15b-05 (R15b): does this cell state one of `statuses`? In a
+    header-resolved status column: the cell starts with the status (any
+    case), as it always has. In a row with no resolved status column every
+    cell is a candidate, and prose that merely BEGINS with the word ("Open
+    redirect on /login", "Failed logins are rate-limited") is not a status:
+    the cell must start with the status in UPPER CASE as a whole word
+    (`FAILED ev:cmd{…}`), or — in any case — consist of the status alone or
+    the status followed by punctuation (`Open`, `open — awaiting fix`)
+    (status_vocab.unresolved_status_tail)."""
+    c = (cell or "").strip()
+    if resolved:
+        return c.upper().startswith(tuple(statuses))
+    tail = F["status_vocab"]["unresolved_status_tail"]
+    for s in statuses:
+        if re.match(re.escape(s) + r"\b", c) or \
+                re.match(re.escape(s) + tail, c, re.I):
+            return True
+    return False
+
+
+def _walk_po_rows(wtxt):
+    """DEV-R15-02 (R15b): every walk row whose `tier` cell says PO, with its
+    decision cell — [(item id, class cell, decision cell or None when the
+    table has no decision column, raw line)]. Tier and decision columns are
+    NAMED BY THE HEADER (P4 step 2: cells 1–2 keep their position, tier and
+    overrule are named by the header) — runs_layout.walk_tier_column /
+    walk_decision_columns; a table without a tier column has no PO-tier rows
+    (the three-cell v0.7.6 row is untouched)."""
+    rl = F["runs_layout"]
+    out = []
+    for kind, cells, colmap, _hdr in _table_scan(wtxt.splitlines()):
+        if kind != "row" or len(cells) < 2 or colmap is None:
+            continue
+        ti = colmap.get(rl["walk_tier_column"])
+        if ti is None or ti >= len(cells):
+            continue
+        # ADV-R16-03: case-insensitive — `po`, `P.O.`, `product owner` are
+        # the PO's rows too (a case-sensitive `^PO\b` let them stand undecided).
+        tier = re.sub(rl["walk_class_strip"], "", cells[ti])
+        if not re.match(rl["walk_po_tier"], tier, re.I):
+            continue
+        di = next((colmap[h] for h in sorted(colmap) if any(
+            h.startswith(d) for d in rl["walk_decision_columns"])), None)
+        dec = None if di is None else (cells[di] if di < len(cells) else "")
+        out.append((cells[0].strip().strip("`"), cells[1], dec, "|".join(cells)))
+    return out
+
+
+def _walk_archived(rel):
+    """True when a resolved run artifact lives under runs_layout.archive_dir —
+    the run is archived, and v0.7.7's new walk rules report instead of
+    re-grading it (a run closed under the old engine stays closed)."""
+    return (rel or "").startswith(F["runs_layout"]["archive_dir"].rstrip("/") + "/")
+
+
+def _walk_class(cell):
+    """prodsim/F-127 / engine/F-132 / engine/F-150 (v0.7.7): the walk class a
+    classification cell states, or None. Decoration stripped, lowercased,
+    spaces/underscores joined with `-` (P4 writes `fix iteration`, formats
+    `fix-iteration`); the cell must START with a member of walk_classes —
+    `fix iteration → r2` is a class, `TBD`, `banana` and an empty cell are not."""
+    rl = F["runs_layout"]
+    c = re.sub(rl["walk_class_strip"], "", cell or "").lower()
+    c = re.sub(rl["walk_class_join"], "-", c.strip())
+    return next((k for k in sorted(rl["walk_classes"], key=len, reverse=True) if c.startswith(k)), None)
+
+
+def _walk_po_decision(cell):
+    """ADV-R16-03 (R16b): the decision a PO-tier row's decision cell STATES —
+    a walk class, a confirm word, or None. The R15b rule was a prefix test:
+    `confirmation pending`, `confirm with PO — pending`, `deferred to the PO —
+    not yet decided` and `defer? TBD` all closed a PO row. Exactly two shapes
+    now (runs_layout.$walk_po_cell_comment): a confirm word as a whole word
+    whose tail is only walk_confirm_tail material, or a walk class as a whole
+    token (walk_decision_token_end) whose remainder carries no
+    walk_decision_placeholder marker."""
+    rl = F["runs_layout"]
+    c = re.sub(rl["walk_class_strip"], "", cell or "").strip()
+    end = rl["walk_decision_token_end"]
+    for w in rl["walk_confirm_words"]:
+        m = re.match(re.escape(w) + end, c, re.I)
+        if m:
+            return w if re.match(rl["walk_confirm_tail"], c[m.end():], re.I) else None
+    for k in sorted(rl["walk_classes"], key=len, reverse=True):
+        pat = ("(?:-|%s)" % rl["walk_class_join"]).join(re.escape(part) for part in k.split("-"))
+        m = re.match(pat + end, c, re.I)
+        if m:
+            return None if re.search(rl["walk_decision_placeholder"], c[m.end():], re.I) else k
+    return None
+
+
 def _walk_check(run_id):
     """prodsim/F-86 (v0.7.4): P4's walk had no artifact and no batching rule,
     so a mid-walk finding's only move was 'raise it now' — two items out of
     twenty consumed a context window before the walk was enumerated. The
     walk artifact is P4's park: one row per item with its classification;
-    G4 close is refused while an item the RUN-REPORT carries is absent."""
+    G4 close is refused while an item the RUN-REPORT carries is absent.
+    Returns (refusals, stats): stats is None when there is no population,
+    else {enrolled, classified, walk, archived}."""
     rl = F["runs_layout"]
     items = _walk_items(run_id)
     if items is None:
@@ -3824,9 +5501,9 @@ def _walk_check(run_id):
         # not the same as nothing FOUND; say which.
         return ["G4 close: no %s for run %s at its path or the archive rewrite — the walk "
                 "has no population to check, and that is not a pass (DEV-R12-06)"
-                % (os.path.basename(F["report_row_schema"]["file"]), run_id)]
+                % (os.path.basename(F["report_row_schema"]["file"]), run_id)], None
     if not items:
-        return []
+        return [], None
     wrel = _resolve_target(fill(rl["walk"], run_id=run_id)) or fill(rl["walk"], run_id=run_id)
     wp = rp(wrel)
     if not os.path.isfile(wp):
@@ -3835,39 +5512,115 @@ def _walk_check(run_id):
                 "item with its classification, and findings surfaced mid-walk land there to be "
                 "disposed of TOGETHER at the gate, not serially (prodsim/F-86)"
                 % (fill(F["report_row_schema"]["file"], run_id=run_id), len(items),
-                   ", ".join(items[:4]), " …" if len(items) > 4 else "", wrel)]
+                   ", ".join(items[:4]), " …" if len(items) > 4 else "", wrel)], None
     wtxt = _strip_fenced_blocks(read(wp))
     # a walk row's FIRST cell is the RUN-REPORT row's first cell (the item id,
     # DEF-plan-<nn> for defects); word-bounded, so U1 never satisfies U10.
-    firsts = [(_cells(ln)[0].strip().strip("`") if _cells(ln) else "")
-              for ln in wtxt.splitlines() if ln.count("|") >= 2 and not _is_separator(ln)]
+    wrows = [_cells(ln) for ln in wtxt.splitlines()
+             if ln.count("|") >= 2 and not _is_separator(ln)]
+    wrows = [cs for cs in wrows if cs]
+    firsts = [cs[0].strip().strip("`") for cs in wrows]
     missing = [i for i in items if not any(re.fullmatch(re.escape(i), c) for c in firsts)]
     if missing:
         return ["G4 close: %d of %d walk item(s) absent from %s: %s%s — every failed/blocked/"
-                "parked/defect item in the RUN-REPORT is a walk row whose FIRST cell is that "
-                "item's id (FORMATS §4 walk row: `| <item id> | <classification> | <disposition> |`) "
+                "parked/defect item in the RUN-REPORT (an OPEN `## defects` row included, "
+                "whatever its id family — prodsim/F-127) is a walk row whose FIRST cell is that "
+                "item's id (FORMATS §1 walk row: `| <item id> | <classification> | <disposition + "
+                "basis> | <tier> | <overrule> |`) "
                 "before the gate closes (prodsim/F-86)"
                 % (len(missing), len(items), wrel, ", ".join(missing[:4]),
-                   " …" if len(missing) > 4 else "")]
+                   " …" if len(missing) > 4 else "")], None
+    # prodsim/F-127 (+F-129, F-144) / engine/F-132 / engine/F-150 (v0.7.7):
+    # the class cell is READ. An item is classified when one of its rows
+    # states a walk class in cell 2; an empty cell and a word outside the
+    # vocabulary are two different omissions and are named separately.
+    archived = _walk_archived(wrel)
+    empty, foreign, classified = [], [], 0
+    for i in items:
+        cells2 = [(cs[1] if len(cs) > 1 else "") for cs, f in zip(wrows, firsts)
+                  if re.fullmatch(re.escape(i), f)]
+        if any(_walk_class(c) for c in cells2):
+            classified += 1
+        elif any(re.sub(rl["walk_class_strip"], "", c).strip() for c in cells2):
+            foreign.append("%s (`%s`)" % (i, next(c for c in cells2 if c.strip()).strip()[:30]))
+        else:
+            empty.append(i)
+    po_rows = _walk_po_rows(wtxt)
+    stats = {"enrolled": len(items), "classified": classified, "walk": wrel, "archived": archived,
+             "po_rows": len(po_rows)}
+    vocab = ", ".join(rl["walk_classes"])
+    out = []
+    if empty and not archived:
+        out.append("G4 close: %d of %d walk item(s) carry no classification in %s: %s%s — cell 2 "
+                   "of each item's row states its class (one of: %s; spaces for hyphens are "
+                   "read) before the gate closes: the preparer proposes it, the ORCH or — for "
+                   "PO-tier rows — the PO confirms or overrules it (P4 step 2); a walk whose "
+                   "class cells are empty is a draft, not a walk "
+                   "(prodsim/F-127, engine/F-132)"
+                   % (len(empty), len(items), wrel, ", ".join(empty[:4]),
+                      " …" if len(empty) > 4 else "", vocab))
+    if foreign and not archived:
+        out.append("G4 close: %d of %d walk item(s) in %s carry a classification that is not a "
+                   "walk class: %s%s — cell 2 starts with one of: %s (a status word such as "
+                   "`parked` or a placeholder such as `TBD` says what the item IS, not where it "
+                   "goes) (engine/F-150, prodsim/F-127)"
+                   % (len(foreign), len(items), wrel, ", ".join(foreign[:4]),
+                      " …" if len(foreign) > 4 else "", vocab))
+    # DEV-R15-02 (R15b, DESIGN — decided in the PO's absence, flagged for
+    # veto): the walk row's tier says who decides, and the gate certified
+    # `N/N classified` on the preparer's PROPOSAL alone — a `PO`-tier row
+    # whose overrule cell read `TBD` closed G4. The smallest rule that cannot
+    # pass on a proposal nobody confirmed: a PO-tier row's decision cell
+    # states the DECIDED class (one of the five — the same class is a
+    # confirmation, another is an overrule) or a confirm word
+    # (runs_layout.walk_confirm_words). ACTIVE runs only.
+    undecided = []
+    for rid, _c2, dec, _ln in po_rows:
+        if not _walk_po_decision(dec):
+            undecided.append("%s (%s)" % (rid, "no `%s` column" % rl["walk_decision_columns"][0]
+                                          if dec is None else "`%s`" % (dec.strip()[:30] or "empty")))
+    if undecided and not archived:
+        out.append("G4 close: %d of %d PO-tier walk row(s) in %s carry no PO decision: %s%s — a "
+                   "row whose `%s` cell says PO is the PO's to decide (P4 step 2), and cell 2 "
+                   "is only the preparer's proposal: the `%s` cell states the decided class "
+                   "(one of: %s — the PO who agrees writes the same class, or `%s`), before "
+                   "the gate closes; the class or `%s` is the cell's first word, whole — "
+                   "`%s` may be followed only by a date, `by PO` or an ev: citation, and a "
+                   "placeholder (`TBD`, `pending`, `?`, `not yet decided`) before or after "
+                   "the word is not a decision (DEV-R15-02, ADV-R16-03)"
+                   % (len(undecided), len(po_rows), wrel, ", ".join(undecided[:4]),
+                      " …" if len(undecided) > 4 else "", rl["walk_tier_column"],
+                      rl["walk_decision_columns"][0], vocab, rl["walk_confirm_words"][0],
+                      rl["walk_confirm_words"][0], rl["walk_confirm_words"][0]))
+    if out:
+        return out, stats
     # platform/F-98 fix 3 (v0.7.5): the fifth class, `resolved-in-run`, routes
     # nowhere and therefore MUST cite the repairing commit/amendment (F-51's
     # `discharged: <date> ev:…` applied to the walk) — an uncited "resolved"
-    # is the assertion the walk exists to refuse.
+    # is the assertion the walk exists to refuse. v0.7.7: the class is read
+    # through _walk_class, so `resolved in run` (spaces) owes the citation too.
     rclass = F["runs_layout"].get("walk_resolved_class", "resolved-in-run")
     bad = []
     for ln in wtxt.splitlines():
         cs = _cells(ln)
         if len(cs) < 2 or _is_separator(ln):
             continue
-        if cs[1].strip().strip("`").lower().startswith(rclass) and \
+        if _walk_class(cs[1]) == rclass and \
                 not re.search(F["evidence"]["opener"], _mask_inline_code(ln)):
             bad.append(cs[0].strip().strip("`"))
+    # DEV-R15-02 (R15b): the citation rule follows the DECIDED class — a PO
+    # overrule to `resolved-in-run` arrived in the decision cell and owed
+    # nothing, because only cell 2 was read.
+    for rid, _c2, dec, ln in po_rows:
+        if not archived and _walk_po_decision(dec) == rclass and rid not in bad and \
+                not re.search(F["evidence"]["opener"], _mask_inline_code(ln)):
+            bad.append(rid)
     if bad:
         return ["G4 close: walk row(s) classified `%s` carry no ev: citation: %s — this class "
                 "routes nowhere, so it cites the repairing commit or amendment (ev:commit{…} / "
                 "ev:file{…}) or it is an assertion, not a resolution (platform/F-98; a "
-                "backticked ev: is a mention)" % (rclass, ", ".join(bad[:4]))]
-    return []
+                "backticked ev: is a mention)" % (rclass, ", ".join(bad[:4]))], stats
+    return [], stats
 
 
 def gate_10(run_id, gate):
@@ -4347,11 +6100,18 @@ def check_parity():
                 elif hashlib.sha256(open(fp, "rb").read()).hexdigest() != h:
                     drifted.append(rel)
             if drifted:
-                sink_i.append("package-owned file(s) modified since install (%d): %s%s — a package "
-                              "file edited in a consumer is either an upstream finding or a "
-                              "self-licensing edit; the next install overwrites it either way "
-                              "(platform/F-92; %s)"
+                # engine/F-154 (v0.7.7): the line named files and no owner. The
+                # difference is CONTENT (sha256 of the bytes; mtime and mode
+                # are not read); the ORCH routes each file; and the installer
+                # now refuses to overwrite one silently (engine/F-136).
+                sink_i.append("package-owned file(s) modified since install (%d): %s%s — content "
+                              "digest differs. A package file edited in a consumer is either an "
+                              "upstream finding or a self-licensing edit: the ORCH routes each "
+                              "named file — a %s row (file it upstream) or restore it; the next "
+                              "install refuses to overwrite it without --force-package "
+                              "(platform/F-92, engine/F-154; %s)"
                               % (len(drifted), ", ".join(drifted[:4]), " …" if len(drifted) > 4 else "",
+                                 F["feedback"]["log"],
                                  "blocking: package_integrity_check" if mode_i == "block"
                                  else "advisory; set package_integrity_check: \"block\" to refuse"))
     ch = rp("CHANGELOG.md")
@@ -4359,7 +6119,7 @@ def check_parity():
         msgs_note = "version authority: package-repo check — skipped here (no CHANGELOG.md); " \
                     "consumer version truth is wow.config.json's installed stamp"
         if not msgs:
-            return True, [msgs_note] + layer_notes
+            return True, [msgs_note] + _advisories(layer_notes)
         msgs.append(msgs_note)
     if os.path.isfile(ch):
         m = re.search(r"^##\s*v?([0-9][^\s]*)", read(ch), re.M)
@@ -4431,7 +6191,18 @@ def check_parity():
                                 "successor (OBL-PKG-21)"
                                 % (r["id_plain"], vm.group(1), F.get("version")))
                     break
-    return (len(msgs) == 0), msgs + layer_notes
+    return (len(msgs) == 0), msgs + _advisories(layer_notes)
+
+
+_ADVISORY_PREFIX = "advisory: "
+
+
+def _advisories(notes):
+    """engine/F-154 (v0.7.7): parity's non-blocking notes were printed only in
+    the FULL sweep output — which the ORCH, the one actor with a routing duty,
+    is told never to read (FORMATS §14). They are tagged here so `sweep
+    --summary` can carry them under `PASS parity` as counted lines."""
+    return [_ADVISORY_PREFIX + n for n in notes]
 
 
 def sweep(args):
@@ -4459,7 +6230,8 @@ def sweep(args):
     total += 1
     emit("%s %s" % ("PASS" if ok else "FAIL", "parity"), True)
     for m in msgs:
-        emit("     %s" % m, False)
+        # engine/F-154: an advisory is the ORCH's to route, so --summary keeps it.
+        emit("     %s" % m, m.startswith(_ADVISORY_PREFIX))
     if not ok:
         failed.append("parity")
         log_rejection("PARITY", msgs)

@@ -1,0 +1,72 @@
+--- shipped/gates.py
++++ attempt2/gates.py
+@@ -120,36 +120,53 @@
+         # the one FORMATS §12 states, per change, on the path the row took:
+         #   - every step that LEAVES a witnessed_from value is a release and is
+         #     kept, in order (a step off any other value is free and not kept);
+-        #   - a step that brings the row BACK to a blocking value it left drops
+-        #     that release and every release after it — the restore, and the
+-        #     only thing that cancels a release (ADV-R16-01);
++        #   - a step that brings the row BACK to a blocking value it left by an
++        #     UNWITNESSED release drops that release and every release after it
++        #     — the restore, and the only thing that cancels a release
++        #     (ADV-R16-01; D22 below);
+         #   - each release still kept owes ITS OWN note `effect: <old>→<new>
+         #     <date>` + citation in the row AS IT STANDS (unchanged) — so the
+         #     note of an earlier ruling stays in the row beside the next one
+         #     (ADV-R18-03; an identical earlier note still satisfies an
+         #     identical later release — OBL-PKG-38).
+         # The first unwitnessed release is the one named.
++        def _noted(a, b, row_line):
++            claim = _mask_inline_code(row_line)
++            note = re.search(fill(gr["effect_witness"], old=re.escape(a),
++                                  new=re.escape(b)), claim)
++            return bool(note and _has_evidence(claim[note.end():].split("|")[0]))
++        # D22, PO ruling 2026-12-04 (closes ADV-R19-01): a return is an UNDO
++        # only of a release that was unwitnessed — read in the row as it stood
++        # just before the return, so deleting the PO's note in the same commit
++        # changes nothing. A release that carried its note was a ruling: going
++        # back on it is a change like any other (a release when it leaves a
++        # blocking value, free when it leaves `advisory`). Before this, a
++        # witnessed re-tier blocks-install → blocks-new-feature-work edited
++        # back lifted the feature freeze with no note.
+         kept = []                                    # [(old, new, base label)]
+         for (base, before), (_lbl, then) in zip(versions, versions[1:]):
+             if rid not in before or rid not in then:
+                 continue
+-            old_eff, was_open, _l = before[rid]
++            old_eff, was_open, was_line = before[rid]
+             eff = then[rid][0]
+             if old_eff == eff:
+                 continue
+-            back = next((i for i, r in enumerate(kept) if r[0] == eff), None)
+-            if back is not None:
+-                del kept[back:]                      # back at a value it left
+-            elif was_open and old_eff in gr["witnessed_from"]:
++            same = [i for i, r in enumerate(kept) if r[0] == eff]
++            undo = next((i for i in same
++                         if not _noted(kept[i][0], kept[i][1], was_line)), None)
++            if undo is not None:
++                del kept[undo:]                      # an unwitnessed release, undone
++                continue
++            # ADV-R20-01 (PO ruling 2026-12-04): the row is back at a value it
++            # left WITH a note — that ruling is withdrawn, the block it lifted
++            # is in force again, and it owes nothing more (its note may be
++            # tidied away). Only that release is dropped; later ones stand, and
++            # the step itself is graded below like any other change.
++            for i in reversed(same):
++                del kept[i]
++            if was_open and old_eff in gr["witnessed_from"]:
+                 kept.append((old_eff, eff, base))
+-
+-        claim = _mask_inline_code(line)
+-
+-        def _noted(a, b):
+-            note = re.search(fill(gr["effect_witness"], old=re.escape(a),
+-                                  new=re.escape(b)), claim)
+-            return bool(note and _has_evidence(claim[note.end():].split("|")[0]))
+-        owed = next((r for r in kept if not _noted(r[0], r[1])), None)
++        owed = next((r for r in kept if not _noted(r[0], r[1], line)), None)
+         if owed is None:
+             continue
+         old_eff, eff, base = owed

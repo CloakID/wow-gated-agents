@@ -1,0 +1,48 @@
+"""Real gate over real git fixture repos. g.py <scenario>"""
+import os, subprocess, shutil, tempfile, sys, re
+sys.path.insert(0, "<here>")
+from m import text, fmt, PAIRS, HERE
+WOW = HERE + "/cand/scripts/wow"
+PY = {"CAND": WOW + "/gates.py", "HEAD": HERE + "/head/gates.py",
+      "R20(D22 only)": "<the ADV-R20 candidate>/scripts/wow/gates.py"}
+def sh(cwd, *a): return subprocess.run(a, cwd=cwd, capture_output=True, text=True)
+def P(s):
+    """'F{} > I{FI} > F{}' -> path"""
+    out = []
+    for tok in s.split(">"):
+        tok = tok.strip(); v = tok[0]; body = tok[2:-1]
+        out.append((v, frozenset((x[0], x[1]) for x in body.split(",") if x)))
+    return out
+def run(path, pyfile, kind="feature", worktree=None, ref=None):
+    """path committed one commit per version; worktree = optional list of successive worktree rows, gate run after each"""
+    d = tempfile.mkdtemp(dir=HERE + "/w")
+    sh(d, "git", "init", "-q", "."); sh(d, "git", "config", "user.email", "t@t"); sh(d, "git", "config", "user.name", "t")
+    for x in ("scripts/wow", "docs", "runs"): os.makedirs(os.path.join(d, x))
+    for f in ("gates.sh", "formats.json"): shutil.copy(os.path.join(WOW, f), os.path.join(d, "scripts/wow", f))
+    shutil.copy(pyfile, os.path.join(d, "scripts/wow/gates.py"))
+    open(os.path.join(d, "scripts/wow/wow.config.json"), "w").write('{"migrated_from_gsd": false}\n')
+    sh(d, "git", "add", "-A"); sh(d, "git", "commit", "-qm", "fixture [WOW:publish]", "--no-verify")
+    res = []
+    def gate():
+        a = ["bash", "scripts/wow/gates.sh", "gate-12", "--kind", kind] + (["--ref", ref] if ref else [])
+        r = sh(d, *a); o = (r.stdout + r.stderr).strip().replace("\n", " ")
+        m = re.search(r"effect changed .*? without a witness", o); q = re.search(r"otherwise restore the cell to \S+ — a restored row is clean again", o)
+        return "rc=%d %s" % (r.returncode, (m.group(0) + " … " + q.group(0)) if m else o[:150])
+    for v, ns in path:
+        open(os.path.join(d, "docs/GAPS.md"), "w").write(text(v, ns))
+        sh(d, "git", "add", "-A"); sh(d, "git", "commit", "-qm", "step [WOW:publish]", "--no-verify")
+    res.append(("committed: " + fmt(path), gate()))
+    for v, ns in (worktree or []):
+        open(os.path.join(d, "docs/GAPS.md"), "w").write(text(v, ns))
+        res.append(("  worktree := " + fmt([(v, ns)]), gate()))
+    shutil.rmtree(d)
+    return res
+if __name__ == "__main__":
+    label, path = sys.argv[1], P(sys.argv[2])
+    wt = P(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3] else None
+    kind = sys.argv[4] if len(sys.argv) > 4 else "feature"
+    which = sys.argv[5].split(",") if len(sys.argv) > 5 else ["CAND", "HEAD"]
+    print("== " + label + "  (--kind %s)" % kind)
+    for w in which:
+        for a, b in run(path, PY[w], kind=kind, worktree=wt):
+            print("   %-14s %s\n   %14s -> %s" % (w, a, "", b))

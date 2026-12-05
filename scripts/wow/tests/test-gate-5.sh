@@ -73,10 +73,14 @@ WT="$(mktemp -d)/wt"
 mkdir -p "$WT/runs/quick"
 printf -- '- [ ] transition ABC-1 to Done\n' > "$WT/runs/quick/jira-queue.md"
 ( cd "$WT" && bash scripts/wow/gates.sh sweep --p5 >/dev/null 2>&1 ) || true
+# audit cycle 3 §6.4: the engine logs the worktree path as git resolves it; under
+# a linked temp dir that is not the spelling mktemp returned (it passed on macOS
+# only because /private/var/… contains /var/… as a substring).
+WT_REAL="$( cd "$WT" && pwd -P )"
 COMMON_LOG="$( cd "$FIX94" && git rev-parse --git-common-dir )/wow/gate-log"
 case "$COMMON_LOG" in /*) ;; *) COMMON_LOG="$FIX94/$COMMON_LOG" ;; esac
 ( cd "$FIX94" && git worktree remove --force "$WT" )
-if [ -f "$COMMON_LOG" ] && grep -q "unresolved queued op" "$COMMON_LOG" && grep -q "$WT" "$COMMON_LOG"; then
+if [ -f "$COMMON_LOG" ] && grep -q "unresolved queued op" "$COMMON_LOG" && grep -qF "$WT_REAL" "$COMMON_LOG"; then
   echo "  ok   a worktree's gate rejection survives the worktree's removal, in the common git dir, naming the worktree (prodsim/F-97)"; PASS=$((PASS+1))
 else
   echo "  FAIL worktree rejection lost or unattributed (prodsim/F-97)"; [ -f "$COMMON_LOG" ] && head -3 "$COMMON_LOG"; FAIL=$((FAIL+1))
@@ -130,4 +134,71 @@ if [ "$H5RC" = "1" ] && printf '%s' "$H5" | grep -q "wow/260926-h-r1/U5: 1 histo
 else
   echo "  FAIL branch -f not refused: $H5 (ADV-R12-13)"; FAIL=$((FAIL+1))
 fi
+
+# ---- v0.7.7: a NAMED path is never dropped in silence (prodsim/F-133, prodsim/F-142, engine/F-125)
+# `gate-5 --paths <archived>` and `--paths <missing>` printed `GATE-5 PASS` and no other line.
+FIXN="$(setup_fixture_repo)"
+printf 'line1\nline2\n' > "$FIXN/docs/target.md"
+printf 'See ev:file{docs/target.md:2}.\n' > "$FIXN/docs/cite-ok.md"
+mkdir -p "$FIXN/runs/archive/260801-old-r1/reports"
+printf 'See ev:file{docs/nope.md:3}.\n' > "$FIXN/runs/archive/260801-old-r1/reports/U1.md"
+assert_rejects "gate-5 --paths naming a file that does not exist is refused (prodsim/F-142)" "$FIXN" \
+  "gate-5 --paths names docs/cite-okk.md, which does not exist" gate-5 --paths docs/cite-ok.md docs/cite-okk.md
+assert_rejects "gate-5 --paths naming ONLY an archived file is graded 0 — not a pass (prodsim/F-133, engine/F-125)" "$FIXN" \
+  "gate-5 --paths named 1 file(s) and graded 0" gate-5 --paths runs/archive/260801-old-r1/reports/U1.md
+assert_accepts "a live file beside an archived one passes: the archive stays ungraded (control, platform/F-65)" "$FIXN" \
+  gate-5 --paths docs/cite-ok.md runs/archive/260801-old-r1/reports/U1.md
+assert_output "… and the dropped file is NAMED with the rule that dropped it (prodsim/F-133)" "$FIXN" \
+  "note: --paths named runs/archive/260801-old-r1/reports/U1.md and gate-5 does NOT grade it" \
+  gate-5 --paths docs/cite-ok.md runs/archive/260801-old-r1/reports/U1.md
+assert_output "gate-5 --paths states its subject (engine/F-125)" "$FIXN" "subject: 1 file(s)" \
+  gate-5 --paths docs/cite-ok.md
+assert_rejects "the sweep form refuses a missing named path too (prodsim/F-142)" "$FIXN" \
+  "gate-5 --paths names docs/gone.md, which does not exist" gate-5 --sweep --paths docs/cite-ok.md docs/gone.md
+# the pre-commit form is untouched: a staged DELETION is legitimate
+( cd "$FIXN" && git add -A >/dev/null && git commit -qm "seed [WOW:publish]" && git rm -q docs/cite-ok.md )
+assert_accepts "a staged deletion still passes the pre-commit form — --staged is not --paths (control, prodsim/F-142)" "$FIXN" \
+  gate-5 --staged
+rm -rf "$FIXN"
+# ---- engine/F-144 (v0.7.7), the GATE-5 face of the class: with HEAD on the
+# run base the base...HEAD diff is empty, so a doc the ORCH committed THERE
+# was "unmodified" and its drift only advisory. The run's own commits are
+# unioned in; another run's commit (…-r10 vs …-r1) is not this run's.
+FIX144="$(setup_fixture_repo)"
+mkdir -p "$FIX144/docs/spec"
+printf 'one\ntwo\nthree\n' > "$FIX144/docs/target.md"
+printf '# SPEC old\n\nSee ev:file{docs/target.md:99}\n' > "$FIX144/docs/spec/SPEC-old-v1.md"
+( cd "$FIX144" && git add -A >/dev/null && git commit -qm "old spec [WOW:publish]" \
+  && git checkout -q -b wow/260813-x-r1/base )
+printf '# SPEC old\n\nSee ev:file{docs/target.md:99} (touched by r10)\n' > "$FIX144/docs/spec/SPEC-old-v1.md"
+( cd "$FIX144" && git add -A >/dev/null && git commit -qm "tenth iteration [T:260813-x-r10]" )
+assert_accepts "HEAD = base: a doc touched only by ANOTHER run's commit stays advisory (engine/F-144 control)" "$FIX144" \
+  gate-5 --sweep --run 260813-x-r1
+printf '# SPEC old\n\nSee ev:file{docs/target.md:99} (touched by r1, on base)\n' > "$FIX144/docs/spec/SPEC-old-v1.md"
+( cd "$FIX144" && git add -A >/dev/null && git commit -qm "ORCH on base [T:260813-x-r1]" )
+assert_rejects "HEAD = base: drift in a doc the run committed ON base blocks (engine/F-144)" "$FIX144" \
+  "DRIFTED" gate-5 --sweep --run 260813-x-r1
+rm -rf "$FIX144"
+# ---- prodsim/F-120 (v0.7.7): P5 step 3 promises "advisory drift" for a
+# citation that resolves only through the archive rewrite — the engine printed
+# nothing, and 259 un-repointed registry citations passed three publishes.
+FIX120="$(setup_fixture_repo)"
+mkdir -p "$FIX120/runs/archive/260917-old-r1/evidence" "$FIX120/docs"
+printf 'x\n' > "$FIX120/runs/archive/260917-old-r1/evidence/x.txt"
+printf '| id | tag | owner | effect | successor | discharge | ev |\n|---|---|---|---|---|---|---|\n| OBL-T-70 | x | PO | advisory | s | d | ev:file{runs/260917-old-r1/evidence/x.txt} |\n| OBL-T-71 | x | PO | advisory | s | d | ev:file{runs/260917-old-r1/evidence/x.txt} |\n' > "$FIX120/docs/GAPS.md"
+assert_accepts "a citation resolving through the archive rewrite does not block (prodsim/F-120)" "$FIX120" gate-5 --paths docs/GAPS.md
+assert_output "…and is REPORTED, count before sample (prodsim/F-120)" "$FIX120" \
+  "docs/GAPS.md holds 2 citation(s) that resolve only at their archive/resolved rewrite (first: line 3 ev:file{runs/260917-old-r1/evidence/x.txt} → runs/archive/260917-old-r1/evidence/x.txt)" gate-5 --paths docs/GAPS.md
+assert_output "the sweep form carries it on a subject: line, so sweep --summary shows it (prodsim/F-120)" "$FIX120" \
+  "subject: 2 citation(s) in 1 document(s) resolve only at the archive/resolved rewrite" gate-5 --sweep --paths docs/GAPS.md
+replace_in_file "$FIX120/docs/GAPS.md" "ev:file{runs/260917-old-r1/evidence/x.txt}" "ev:file{runs/archive/260917-old-r1/evidence/x.txt}"
+F120_OUT="$( cd "$FIX120" && ./scripts/wow/gates.sh gate-5 --paths docs/GAPS.md 2>&1 )"; F120_RC=$?
+if [ "$F120_RC" -eq 0 ] && ! printf '%s' "$F120_OUT" | grep -q "resolve only at"; then
+  echo "  ok   after the re-point the advisory is gone (prodsim/F-120 control)"; PASS=$((PASS+1))
+else
+  echo "  FAIL re-pointed citation still reported or refused (prodsim/F-120)"; printf '%s\n' "$F120_OUT" | head -4; FAIL=$((FAIL+1))
+fi
+rm "$FIX120/runs/archive/260917-old-r1/evidence/x.txt"
+assert_rejects "a target that exists nowhere is still GONE, blocking (prodsim/F-120 control, F-112)" "$FIX120" \
+  "GONE at its cited path" gate-5 --paths docs/GAPS.md
 finish

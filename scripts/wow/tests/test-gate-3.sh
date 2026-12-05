@@ -173,7 +173,8 @@ assert_accepts "status column present / natural columns outside declared section
 # the run tree, advisory in durable docs. Four well-formed false citations
 # shipped in one pilot run; git cat-file settles each in O(1).
 GOODSHA="$( cd "$FIX" && git rev-parse --short=7 HEAD )"
-printf '| T01 | COMPLETED | ev:commit{%s} |\n' "$GOODSHA" > "$FIX/runs/260916-x-r1/reports/ok.md" 2>/dev/null || { mkdir -p "$FIX/runs/260916-x-r1/reports"; printf '| T01 | COMPLETED | ev:commit{%s} |\n' "$GOODSHA" > "$FIX/runs/260916-x-r1/reports/ok.md"; }
+mkdir -p "$FIX/runs/260916-x-r1/reports"   # audit cycle 3 §6.13: the redirect failed before its 2>/dev/null applied — one shell error on every green run
+printf '| T01 | COMPLETED | ev:commit{%s} |\n' "$GOODSHA" > "$FIX/runs/260916-x-r1/reports/ok.md"
 assert_accepts "resolvable sha in a run report (F-68 control)" "$FIX" \
   gate-3 --paths runs/260916-x-r1/reports/ok.md
 printf '| T02 | COMPLETED | ev:commit{beef042} |\n' > "$FIX/runs/260916-x-r1/reports/bad.md"
@@ -202,8 +203,22 @@ assert_accepts "DEV-ORCH id satisfies the reference rule (prodsim/F-66)" "$FIX" 
 # findings in one upgrade were archive-only noise).
 mkdir -p "$FIX/runs/archive/250101-old-r1"
 printf '| T01 | SHIPPED | no citation |\n' > "$FIX/runs/archive/250101-old-r1/RUN-REPORT.md"
+# v0.7.7 (prodsim/F-133, engine/F-125): this assertion used to name ONLY the
+# archived file and expect a pass — which was a pass over zero documents, the
+# defect F-133 files. The F-65 property (the archived file is not graded) is
+# now asserted beside a live file; the archived file alone is "graded 0".
+printf '| T01 | COMPLETED | ev:cmd{pytest -q => 0 @2026-08-14} |\n' > "$FIX/docs/r-live65.md"
 assert_accepts "archived run is not re-graded under a newer vocabulary (platform/F-65)" "$FIX" \
-  gate-3 --paths runs/archive/250101-old-r1/RUN-REPORT.md
+  gate-3 --paths docs/r-live65.md runs/archive/250101-old-r1/RUN-REPORT.md
+assert_output "… and the named archived file the gate dropped is NAMED with the rule that dropped it (prodsim/F-133)" "$FIX" \
+  "note: --paths named runs/archive/250101-old-r1/RUN-REPORT.md and gate-3 does NOT grade it (citation_scan_exclude 'runs/archive/**'" \
+  gate-3 --paths docs/r-live65.md runs/archive/250101-old-r1/RUN-REPORT.md
+assert_rejects "--paths naming ONLY an archived file is graded 0, and that is not a pass (prodsim/F-133, engine/F-125)" "$FIX" \
+  "gate-3 --paths named 1 file(s) and graded 0" gate-3 --paths runs/archive/250101-old-r1/RUN-REPORT.md
+assert_rejects "a named path that does not exist is refused, not skipped (prodsim/F-142)" "$FIX" \
+  "gate-3 --paths names docs/r-live56.md, which does not exist" gate-3 --paths docs/r-live65.md docs/r-live56.md
+assert_accepts "the same call without the misspelled path passes (control, prodsim/F-142)" "$FIX" \
+  gate-3 --paths docs/r-live65.md
 
 # ---- prodsim/F-70 fix 2 (v0.7.3): a PASS states its subject count.
 assert_output "PASS reports its subject count" "$FIX" "subject: 1 document(s)" \
@@ -277,15 +292,43 @@ assert_accepts "empty code span does not un-mask the rest of the document (platf
 printf 'empty \`\` span\n| T21 | COMPLETED | ev:cmd{i ran it, fine} |\n' > "$FIX/docs/r-emptyspan2.md"
 assert_rejects "bare malformed citation after an empty span still fails (F-75 control)" \
   "$FIX" "malformed" gate-3 --paths docs/r-emptyspan2.md
-# the two masks are two implementations of ONE rule — assert the patterns agree
-if python3 - "$PKG_DIR/scripts/wow/gates.py" <<'PY'
+# the masks are implementations of ONE rule. platform/F-109 (v0.7.7): the old
+# assertion grepped gates.py for two copies of the single-backtick regex text
+# and asserted they agreed — the expectation was itself the defect (five
+# private copies in two engines, all reading a double backtick as an empty
+# span). The rule now has one home; the assertion is that NO engine carries a
+# private code-span regex and both read formats.json mention_mask.code_span.
+if python3 - "$PKG_DIR/scripts/wow/gates.py" "$PKG_DIR/scripts/wow/status.mjs" <<'PY'
 import re, sys
-src = open(sys.argv[1]).read()
-pats = re.findall(r're\.sub\(r"(\`\[\^\`\][*+]\`)"', src)
-raise SystemExit(0 if pats and all(p == pats[0] for p in pats) and '*' in pats[0] else 1)
+bad = []
+for p in sys.argv[1:]:
+    src = open(p, encoding="utf-8").read()
+    if "`[^`]" in src:
+        bad.append("%s carries a private code-span regex" % p)
+    if not re.search(r'mention_mask["\]\.\[]+code_span', src):
+        bad.append("%s does not read mention_mask.code_span" % p)
+print("\n".join(bad))
+raise SystemExit(1 if bad else 0)
 PY
-then echo "  ok   per-line and doc-wide masks share one pattern (F-75 parity)"; PASS=$((PASS+1))
-else echo "  FAIL the two mask implementations drifted apart again (F-75)"; FAIL=$((FAIL+1)); fi
+then echo "  ok   one code-span pattern, one home, both engines (F-75 parity, platform/F-109)"; PASS=$((PASS+1))
+else echo "  FAIL an engine carries a private code-span mask again (F-75, platform/F-109)"; FAIL=$((FAIL+1)); fi
+# ---- platform/F-109 (v0.7.7): a run of N backticks closes on a run of N ----
+printf '| id | what | Status | ev |\n|---|---|---|---|\n| T30 | thing | COMPLETED | ``ev:commit{%s}`` |\n' "$GOODSHA3" > "$FIX/docs/r-dbl1.md"
+assert_rejects "a DOUBLE-backticked citation is a mention, not evidence (platform/F-109)" "$FIX" \
+  "without an ev: citation" gate-3 --paths docs/r-dbl1.md
+printf '| id | what | Status | ev |\n|---|---|---|---|\n| T30 | thing | COMPLETED | ev:commit{%s} |\n' "$GOODSHA3" > "$FIX/docs/r-dbl1c.md"
+assert_accepts "control: the same citation written bare still satisfies the row (platform/F-109)" "$FIX" \
+  gate-3 --paths docs/r-dbl1c.md
+printf 'Citations follow FORMATS (``ev:cmd{... => ... @ISO}``).\n' > "$FIX/docs/r-dbl2.md"
+assert_accepts "a double-backticked citation template is not scanned as a claim (platform/F-109)" "$FIX" \
+  gate-3 --paths docs/r-dbl2.md
+printf 'The span `` a ` ev:cmd{x} `` holds a backtick and is one span.\n' > "$FIX/docs/r-dbl3.md"
+assert_accepts "a double-backtick span holding a single backtick is masked whole (platform/F-109)" "$FIX" \
+  gate-3 --paths docs/r-dbl3.md
+printf 'unpaired `` run\n| T31 | COMPLETED | ev:cmd{i ran it, fine} |\n' > "$FIX/docs/r-dbl4.md"
+assert_rejects "control: an unpaired double-backtick run masks nothing after it (platform/F-109)" "$FIX" \
+  "malformed" gate-3 --paths docs/r-dbl4.md
+rm -f "$FIX"/docs/r-dbl*.md
 # ---- prodsim/F-94 item 1 (v0.7.5): --run scans the run's own findings files
 FIX94="$(setup_fixture_repo)"
 mkdir -p "$FIX94/runs/260925-aud-r1/findings"
@@ -395,8 +438,16 @@ assert_accepts "a capture: line inside a fence is a template, not a claim (ADV-R
 mkdir -p "$FIX94/runs/archive/260926-cap-r1/evidence/U1" "$FIX94/runs/archive/260926-cap-r1/reports"
 printf 'one\n' > "$FIX94/runs/archive/260926-cap-r1/evidence/U1/p.txt"
 printf 'capture: runs/260926-cap-r1/evidence/U1/p.txt\n\n```text\none\n```\n' > "$FIX94/runs/archive/260926-cap-r1/reports/U1.md"
+# v0.7.7 (prodsim/F-133): this assertion named the ARCHIVED report, which
+# gate-3 never graded — it passed over zero documents and proved nothing about
+# the rewrite. The citing document is now a live one, so the capture arm runs;
+# the differing-paste case shows it does.
+printf 'capture: runs/260926-cap-r1/evidence/U1/p.txt\n\n```text\none\n```\n' > "$FIX94/docs/cap-cite.md"
 assert_accepts "a repo-relative capture path resolves through the archive rewrite after P5 (DEV-R12-04)" "$FIX94" \
-  gate-3 --paths runs/archive/260926-cap-r1/reports/U1.md
+  gate-3 --paths docs/cap-cite.md
+printf 'capture: runs/260926-cap-r1/evidence/U1/p.txt\n\n```text\ntwo\n```\n' > "$FIX94/docs/cap-cite.md"
+assert_rejects "… and the archived capture is really READ: a differing paste is refused (DEV-R12-04 made non-vacuous, prodsim/F-133)" "$FIX94" \
+  "pasted fence differs from its capture" gate-3 --paths docs/cap-cite.md
 # ---- R12b: ADV-R12-15 — a ``` line inside a ```` fence is content
 printf 'Example of a fence:\n\n````md\n```\n| T1 | COMPLETED |\n```\n````\n' > "$FIX94/runs/260925-aud-r1/findings/AQ-9.md"
 assert_accepts "a 3-backtick line does not close a 4-backtick fence (ADV-R12-15)" "$FIX94" gate-3 --paths runs/260925-aud-r1/findings/AQ-9.md

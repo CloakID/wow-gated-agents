@@ -1,0 +1,28 @@
+--- attempt2/gates.py
++++ adv-r21-fix/gates.py
+@@ -155,21 +155,22 @@
+             undo = next((i for i in same
+                          if not _noted(kept[i][0], kept[i][1], was_line)), None)
+             if undo is not None:
+-                del kept[undo:]                      # an unwitnessed release, undone
++                kept[:] = kept[undo][3]              # back to what was owed when that release was made
+                 continue
+             # ADV-R20-01 (PO ruling 2026-12-04): the row is back at a value it
+             # left WITH a note — that ruling is withdrawn, the block it lifted
+             # is in force again, and it owes nothing more (its note may be
+             # tidied away). Only that release is dropped; later ones stand, and
+             # the step itself is graded below like any other change.
++            snap = list(kept)
+             for i in reversed(same):
+                 del kept[i]
+             if was_open and old_eff in gr["witnessed_from"]:
+-                kept.append((old_eff, eff, base))
++                kept.append((old_eff, eff, base, snap))
+         owed = next((r for r in kept if not _noted(r[0], r[1], line)), None)
+         if owed is None:
+             continue
+-        old_eff, eff, base = owed
++        old_eff, eff, base = owed[:3]
+         out.append("%s row %s: effect changed %s → %s since %s without a witness — an "
+                    "open row's block is released by discharging the row (strike the id, "
+                    "cite the discharge), not by editing its effect cell. If the PO did "

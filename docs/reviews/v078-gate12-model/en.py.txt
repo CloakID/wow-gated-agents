@@ -1,0 +1,116 @@
+"""ADV-R21 exhaustive enumeration over the (fidelity-checked) model.
+State after a path = (value, notes, kept_cand, kept_head, baseline value, green anchors).
+usage: en.py <max versions> [fix]"""
+import sys, collections
+sys.path.insert(0, "<here>")
+from m import *
+N = int(sys.argv[1]); FIX = len(sys.argv) > 2
+VER = [(v, ns) for v in "FIA" for ns in NOTESETS]
+sc = lambda k, a, b: step_cand(k, a, b, fix=FIX)
+
+
+def reach(g, v, ns):
+    seen, todo = {g}, [g]
+    while todo:
+        x = todo.pop()
+        for y in "FIA":
+            if y not in seen and (x == "A" or (x, y) in ns):
+                seen.add(y); todo.append(y)
+    return v in seen
+
+
+def laundered(v, ns, G):
+    return [g for g in sorted(G) if not reach(g, v, ns)]
+
+
+# level 1: every first version (the row as first registered) — nothing kept
+level = collections.OrderedDict()
+for v, ns in VER:
+    G = frozenset([v]) if v in BLK else frozenset()
+    level[(v, ns, (), (), v, G)] = (1, [(v, ns)])       # count of paths, one example path
+stats = collections.Counter(); ex = collections.defaultdict(list)
+CNT=[1]
+pstats = collections.Counter()
+def rec(key, path, extra=""):
+    stats[key] += 1; pstats[key[0]] += CNT[0]
+    if len(ex[key]) < 4: ex[key].append(fmt(path) + ("   " + extra if extra else ""))
+
+tot_paths = tot_ref = 0; distinct_ref = set()
+for depth in range(1, N + 1):
+    nxt = collections.OrderedDict()
+    for st, (cnt, path) in level.items():
+        v, ns, kc, kh, b, G = st
+        cur = (v, ns); CNT[0] = cnt
+        oc, oh = owed(kc, cur), owed(kh, cur)
+        tot_paths += cnt
+        # ---- C / spec: candidate green
+        if oc is None:
+            bad = laundered(v, ns, G)
+            if bad: rec(("C-LAUNDER green, no witness chain " + ("FROM THE BASELINE value" if b in bad else "from an earlier green value only (known class: note deleted earlier, return = undo)"), depth), path, "from %s" % bad)
+            if oh is not None: rec(("C cand-accepts/HEAD-refuses", depth), path, "HEAD owed %s" % (oh,))
+        else:
+            tot_ref += cnt; distinct_ref.add((v, ns, kc))
+            if oh is None:
+                rec(("B cand-refuses/HEAD-accepts" + (" AT-BASELINE-VALUE" if v == b and b in BLK else ""), depth), path, "cand owed %s" % (oc,))
+            o, n = oc
+            # ---- A1 restore the cell to <old>, as one more (committed) version
+            if v == o:
+                rec(("A1 RESTORE-NOOP (cell already <old>)", depth), path, "owed %s" % (oc,))
+            else:
+                p, k, c, seen = list(path), kc, cur, []
+                want = oc
+                for hop in range(8):
+                    c2 = (want[0], c[1]); k = sc(k, c, c2); p.append(c2); c = c2
+                    o2 = owed(k, c)
+                    if o2 == want:
+                        rec(("A1 RESTORE-STILL-REFUSED", depth), p, "owed %s" % (want,)); break
+                    if o2 is None:
+                        bad = laundered(c[0], c[1], G)
+                        if bad: rec(("A1 RESTORE-LAUNDERS green after the printed remedy, no witness chain " + ("FROM THE BASELINE value" if b in bad else "from an earlier green value only (known class)"), depth), p, "from %s" % bad)
+                        elif hop: rec(("A1 restore ok after %d further refusal(s)" % hop, depth), p)
+                        break
+                    if (c, k) in seen:
+                        rec(("A1 RESTORE-CYCLE", depth), p); break
+                    seen.append((c, k)); want = o2
+            # ---- A2 write the note
+            c2 = (v, ns | {oc}); o2 = owed(kc, c2); hops = 0
+            while o2 is not None and hops < 6:
+                if o2 in c2[1]: rec(("A2 NOTE-NOOP", depth), path); break
+                c2 = (v, c2[1] | {o2}); o2 = owed(kc, c2); hops += 1
+            if o2 is not None: rec(("A2 NOTE-STILL-REFUSED", depth), path)
+        # ---- expand; also A1w: the refusing version is in the WORKTREE and the remedy REPLACES it
+        Gn = G | ({v} if (oc is None and v in BLK) else set())
+        if depth == N: continue
+        for nv in VER:
+            kc2, kh2 = sc(kc, cur, nv), step_head(kh, cur, nv)
+            o2 = owed(kc2, nv)
+            if o2 is not None:
+                # worktree remedy 1: same notes as the worktree row, cell := <old>
+                p, c, want, seen = path + [nv], nv, o2, []
+                for hop in range(8):
+                    c = (want[0], c[1]); k = sc(kc, cur, c); o3 = owed(k, c)
+                    if c == p[-1]:
+                        rec(("A1w RESTORE-NOOP (worktree)", depth + 1), p, "owed %s" % (want,)); break
+                    p = p[:-1] + [p[-1], c]
+                    if o3 == want:
+                        rec(("A1w RESTORE-STILL-REFUSED (worktree)", depth + 1), p, "owed %s" % (want,)); break
+                    if o3 is None:
+                        bad = laundered(c[0], c[1], Gn)
+                        if bad: rec(("A1w RESTORE-LAUNDERS (worktree) " + ("FROM THE BASELINE value" if b in bad else "known class"), depth + 1), p, "from %s" % bad)
+                        break
+                    if c in seen:
+                        rec(("A1w RESTORE-CYCLE (worktree: each restore trades one refusal for the other)", depth + 1), p, "last owed %s" % (o3,)); break
+                    seen.append(c); want = o3
+            key = (nv[0], nv[1], kc2, kh2, b, Gn)
+            if key in nxt: nxt[key] = (nxt[key][0] + cnt, nxt[key][1])
+            else: nxt[key] = (cnt, path + [nv])
+    level = nxt
+print("paths enumerated (1..%d versions, 3 values x 16 note sets per version): %d ; refusing paths: %d ; distinct refusing (value,notes,kept) states: %d"
+      % (N, tot_paths, tot_ref, len(distinct_ref)))
+agg = collections.Counter(); first = {}
+for (k, d), c in sorted(stats.items()):
+    agg[k] += c; first.setdefault(k, (d, ex[(k, d)]))
+for k in sorted(agg):
+    d, e = first[k]
+    print("## %s | paths=%d shortest at %d versions" % (k, pstats[k], d))
+    for x in e[:int(sys.argv[3]) if len(sys.argv) > 3 else 3]: print("     ", x)

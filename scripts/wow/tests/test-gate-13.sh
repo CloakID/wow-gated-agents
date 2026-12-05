@@ -85,6 +85,34 @@ owns:
 P
 assert_rejects "Non-vacuity cell cites nothing runnable" "$FIX" "cites nothing runnable" \
   gate-13 --run 260824-x-r1
+# ---- prodsim/F-128 (v0.7.7): the same bare existence test lived here — a plan
+# row citing a debug record that later moved to resolved/ went red unedited.
+mkdir -p "$FIX/runs/debug/resolved"
+printf 'record\n' > "$FIX/runs/debug/resolved/260801-inert.md"
+plan <<'P'
+# PLAN — 260824-x-r1
+spec: docs/spec/SPEC-x-v1.md
+
+## Units
+
+### U1 — first
+owns:
+- src/a.py
+
+| Task | Action | Verify | Done-means | Non-vacuity |
+|---|---|---|---|---|
+| 260824-x-r1.T01 | do a | `pytest a` | a works | the planted failure in runs/debug/260801-inert.md |
+
+## Coverage matrix
+| AC | Tasks |
+|---|---|
+| AC-1 | 260824-x-r1.T01 |
+P
+assert_accepts "a Non-vacuity cell citing a debug record moved to resolved/ resolves (prodsim/F-128)" "$FIX" \
+  gate-13 --run 260824-x-r1
+rm "$FIX/runs/debug/resolved/260801-inert.md"
+assert_rejects "…and is refused once the record exists nowhere (prodsim/F-128 control)" "$FIX" \
+  "cites nothing runnable" gate-13 --run 260824-x-r1
 
 # The lint half: a Verify carrying an idiom that shipped a real inert check.
 plan <<'P'
@@ -151,7 +179,26 @@ owns:
 |---|---|
 | AC-1 | 260824-x-r1.T01 |
 P
-assert_accepts "lint-ok with a reason accepts the idiom deliberately" "$FIX" \
+# advisor/F-204 (v0.7.7): this fixture's marker was BARE (`lint-ok: <reason>`)
+# and the assertion expected an accept — the expectation the finding names as
+# wrong: a bare marker switched off all six idioms for the cell. The marker
+# now accepts the idiom it NAMES; the bare form is the negative.
+assert_rejects "a bare lint-ok: <reason> names no idiom and accepts none (advisor/F-204)" "$FIX" \
+  "does not name this idiom's key after it" gate-13 --run 260824-x-r1
+replace_in_file "$FIX/runs/260824-x-r1/PLAN.md" 'lint-ok: key guaranteed' 'lint-ok: jq-default-on-absent-key — key guaranteed'
+assert_accepts "lint-ok naming the idiom key accepts that idiom deliberately (advisor/F-204)" "$FIX" \
+  gate-13 --run 260824-x-r1
+# one marker, two idioms in the cell: the unnamed one stays live
+replace_in_file "$FIX/runs/260824-x-r1/PLAN.md" "\`jq -e '.status // 200' out.json\`" "\`jq -e '.status // 200' out.json; jq -e '.items \\| length > 0' out.json\`"
+assert_rejects "a marker naming ONE idiom leaves the cell's other idiom live (advisor/F-204)" "$FIX" \
+  "matches inert idiom 'length-on-object'" gate-13 --run 260824-x-r1
+replace_in_file "$FIX/runs/260824-x-r1/PLAN.md" 'lint-ok: jq-default-on-absent-key — key guaranteed' 'lint-ok: jq-default-on-absent-key, length-on-object — key guaranteed'
+assert_accepts "naming both idiom keys accepts both (advisor/F-204 control)" "$FIX" \
+  gate-13 --run 260824-x-r1
+# the marker is read from the same three cells GATE-8 reads (Action too)
+replace_in_file "$FIX/runs/260824-x-r1/PLAN.md" 'lint-ok: jq-default-on-absent-key, length-on-object — key guaranteed' 'key guaranteed'
+replace_in_file "$FIX/runs/260824-x-r1/PLAN.md" '| do a |' '| do a lint-ok: jq-default-on-absent-key, length-on-object — schema-checked by T00 |'
+assert_accepts "a marker in the Action cell is read by GATE-13 as it is by GATE-8 (advisor/F-204)" "$FIX" \
   gate-13 --run 260824-x-r1
 
 # Positive controls: a well-formed plan (citing an existing file), and MANUAL.
@@ -238,6 +285,18 @@ if printf '%s' "$OUT107" | grep -q "T01" ; then
 else
   echo "  ok   the frozen G2 row stays frozen while the amended row is linted (F-107)"; PASS=$((PASS+1))
 fi
+# v0.7.7 (engine/F-123 family — the first-`signed:`-record read, GATE-13's
+# instance): the amended row is COMMITTED, then a second signed: line is listed
+# FIRST. The freeze used to re-anchor on that newer record's commit, so the
+# amended inert row became "signed at G2" and was never linted again.
+( cd "$FIX" && git add -A >/dev/null && git commit -qm "PAM-01 adds T07 [WOW:publish]" )
+assert_rejects "the committed amended row is still linted (prodsim/F-107 control)" "$FIX" \
+  "task 260824-x-r1.T07 Verify matches inert idiom" gate-13 --run 260824-x-r1
+replace_in_file "$FIX/runs/260824-x-r1/PLAN.md" "signed: 2026-08-24 ev:jira{WOW-42}" "signed: G2 2026-08-26 ev:jira{WOW-43}
+signed: 2026-08-24 ev:jira{WOW-42}"
+( cd "$FIX" && git add -A >/dev/null && git commit -qm "a second record, listed first [WOW:publish]" )
+assert_rejects "a newer signed: line listed first does not re-freeze the amended row (engine/F-123)" "$FIX" \
+  "task 260824-x-r1.T07 Verify matches inert idiom" gate-13 --run 260824-x-r1
 
 
 # F-13's founding failure at full strength (engine round 6, OBL-PKG-20):
@@ -353,7 +412,12 @@ owns:
 |---|---|
 | AC-1 | 260824-x-r1.T01 |
 P
-assert_accepts "lint-ok accepts the expansion deliberately and visibly (platform/F-69 escape)" \
+# advisor/F-204 (v0.7.7): the bare marker used to be accepted here — the old
+# expectation the finding names as wrong; the key is named now.
+assert_rejects "a bare lint-ok does not accept the credential expansion (advisor/F-204)" \
+  "$FIX" "accept deliberately and visibly with 'lint-ok: credential-default-expansion" gate-13 --run 260824-x-r1
+replace_in_file "$FIX/runs/260824-x-r1/PLAN.md" 'lint-ok: synthetic tenant' 'lint-ok: credential-default-expansion — synthetic tenant'
+assert_accepts "lint-ok naming the idiom accepts the expansion deliberately and visibly (platform/F-69 escape, advisor/F-204)" \
   "$FIX" gate-13 --run 260824-x-r1
 # ---- ADV-R9-11 (v0.7.3 R9): the credential tokens are letter-bounded — bare
 # substring PW matched inside ${PWD:-unknown} and the lint claimed the working

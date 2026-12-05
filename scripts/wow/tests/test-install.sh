@@ -149,7 +149,11 @@ grep -q "project lint ran" <<<"$out3" \
 printf '\n# tampered\n' >> "$T/scripts/wow/gates.py"
 bash "$INSTALL" --check "$T" >/dev/null 2>&1 && bad_ "--check missed an edited engine file" \
   || ok_ "--check detects an edited engine file"
-bash "$INSTALL" "$T" >/dev/null 2>&1
+# engine/F-136 (v0.7.7): this fixture step was a PLAIN re-install repairing the
+# tampered file — the silent overwrite the finding is about. A plain install
+# now refuses a package file modified since install (asserted further down);
+# the repair is explicit.
+bash "$INSTALL" --force-package "$T" >/dev/null 2>&1
 HOOKS="$( cd "$T" && git rev-parse --git-path hooks )"
 printf '#!/usr/bin/env bash\n# wow-v2-hook gates.sh\nexit 0\n' > "$T/$HOOKS/commit-msg"
 bash "$INSTALL" --check "$T" >/dev/null 2>&1 && bad_ "--check missed a neutered hook" \
@@ -298,6 +302,24 @@ else
 fi
 rm -rf "$T/runs/260903-a-r1"
 
+# ---- prodsim/F-115 + F-118 (v0.7.7): status.mjs read the id families with a
+# two-digit tail and no boundary — three three-digit ids sharing a prefix
+# counted as ONE — and counted another run's CV ids as this run's.
+mkdir -p "$T/runs/260816-ids-r1"
+printf '# RUN-REPORT\n\nCV-260816-ids-r1-U4-100: a\nCV-260816-ids-r1-U4-101: b\nCV-260816-ids-r1-U4-109: c\nquoted: CV-260701-other-r2-U1-01\nPARK-U4-100 PARK-U4-101 VF-U4-100 VF-U4-105 VF-AM100-01 DEV-U4-100 DEV-U4-109 DEV-U4-10\n' \
+  > "$T/runs/260816-ids-r1/RUN-REPORT.md"
+IDS_OUT="$(cd "$T" && node scripts/wow/status.mjs --json | python3 -c "import json,sys; r=[x for x in json.load(sys.stdin)['runs'] if x['id']=='260816-ids-r1'][0]['ids']; print(r['cannot_validate'], r['park'], r['verifier_finding'], r['deviation'])")"
+if [ "$IDS_OUT" = "3 2 3 3" ]; then
+  echo "  ok   status.mjs counts three-digit ids whole and only this run's CVs (prodsim/F-115, prodsim/F-118)"; PASS=$((PASS+1))
+else
+  echo "  FAIL status.mjs id counts: got '$IDS_OUT', want '3 2 3 3' (prodsim/F-115, prodsim/F-118)"; FAIL=$((FAIL+1))
+fi
+IDS_TXT="$(cd "$T" && node scripts/wow/status.mjs 2>&1)"
+case "$IDS_TXT" in
+  *"distinct ids MENTIONED in RUN-REPORT + HANDOFF"*) echo "  ok   status.mjs says its id figures are mentions, not records (prodsim/F-115)"; PASS=$((PASS+1)) ;;
+  *) echo "  FAIL status.mjs id line carries no mentions-not-records label (prodsim/F-115)"; FAIL=$((FAIL+1)) ;;
+esac
+rm -rf "$T/runs/260816-ids-r1"
 # ---- HANDOFF count (v0.6.2, frisbii off-by-one) -----------------------------
 # split('\n') counted the trailing newline: 80 meant 79, and five commits in
 # pilot #1 trimmed a file that was already right. Count as wc -l does.
@@ -744,6 +766,34 @@ X_OUT="$(cd "$TA" && node scripts/wow/status.mjs --json --run 260921-at-r1 | pyt
 [ "$X_OUT" = "1 3" ] \
   && { echo "  ok   a fenced heading is no hand-back; a delegate report under orch/<role>-n.md counts, an ORCH record does not (ADV-R13-11)"; PASS=$((PASS+1)); } \
   || { echo "  FAIL R13b hand-back predicate: got '$X_OUT', want '1 3'"; FAIL=$((FAIL+1)); }
+# ---- v0.7.7 (advisor/F-210, advisor/F-213, prodsim/F-135): status.mjs counts the delegate set GATE-15 grades —
+# a hand-backed file under an UNLISTED role word is a report; an ORCH record is named as not graded
+printf '# precedent\n## hand-back\nverdict: 3 precedents\nids: none\npointers: x\nparked: none\n' > "$TA/runs/260921-at-r1/orch/precedent-1.md"
+X2_OUT="$(cd "$TA" && node scripts/wow/status.mjs --json --run 260921-at-r1 | python3 -c "import json,sys; d=json.load(sys.stdin); r=[x for x in d['runs'] if x['id']=='260921-at-r1'][0]; print(r['handbacks']['withHandback'], r['handbacks']['reports'], ','.join(r['handbacks']['ungraded']))")"
+[ "$X2_OUT" = "2 4 cascade-1.md" ] \
+  && { echo "  ok   status counts a hand-backed report under an unlisted role word and names the ungraded ORCH record (advisor/F-210, prodsim/F-135)"; PASS=$((PASS+1)); } \
+  || { echo "  FAIL status.mjs delegate set: got '$X2_OUT', want '2 4 cascade-1.md' (advisor/F-210)"; FAIL=$((FAIL+1)); }
+X2_TXT="$(cd "$TA" && node scripts/wow/status.mjs --run 260921-at-r1 2>&1)"
+case "$X2_TXT" in *"1 file(s) under orch/ carry no hand-back and are NOT graded as delegate reports: cascade-1.md"*) echo "  ok   status renders the not-graded orch files (advisor/F-210)"; PASS=$((PASS+1)) ;; *) echo "  FAIL status does not render the not-graded orch files (advisor/F-210)"; FAIL=$((FAIL+1)) ;; esac
+G15_N="$(cd "$TA" && scripts/wow/gates.sh gate-15 --run 260921-at-r1 2>&1 | sed -n 's/.*subject: \([0-9][0-9]*\) agent report(s).*/\1/p')"
+[ "$G15_N" = "4" ] \
+  && { echo "  ok   gates.py and status.mjs agree on the report count over the same run: 4 (advisor/F-210 layer parity)"; PASS=$((PASS+1)); } \
+  || { echo "  FAIL gate-15 subject '$G15_N' and status.mjs count 4 disagree (advisor/F-210 layer parity)"; FAIL=$((FAIL+1)); }
+# R15b (ADV-R15a-09): a near-miss heading DEEP in an ORCH record does not make it a delegate report —
+# status.mjs and gates.py apply one rule (the count stays 4, the record is named as not graded)
+printf '# ORCH decisions\n\nfirst\n\nsecond\n\nthird\n\n### Hand-back review notes\n- fine\n' > "$TA/runs/260921-at-r1/orch/decisions.md"
+X3_OUT="$(cd "$TA" && node scripts/wow/status.mjs --json --run 260921-at-r1 | python3 -c "import json,sys; d=json.load(sys.stdin); r=[x for x in d['runs'] if x['id']=='260921-at-r1'][0]; print(r['handbacks']['reports'], ','.join(sorted(r['handbacks']['ungraded'])))")"
+G15_N3="$(cd "$TA" && scripts/wow/gates.sh gate-15 --run 260921-at-r1 2>&1 | sed -n 's/.*subject: \([0-9][0-9]*\) agent report(s).*/\1/p')"
+[ "$X3_OUT" = "4 cascade-1.md,decisions.md" ] && [ "$G15_N3" = "4" ] \
+  && { echo "  ok   a near-miss heading below the position window leaves an ORCH record ungraded in status.mjs and gates.py alike (ADV-R15a-09)"; PASS=$((PASS+1)); } \
+  || { echo "  FAIL near-miss window: status '$X3_OUT' (want '4 cascade-1.md,decisions.md'), gate-15 subject '$G15_N3' (want 4) (ADV-R15a-09)"; FAIL=$((FAIL+1)); }
+printf '# precedent 9\n\n### Hand-back\nverdict: x\n' > "$TA/runs/260921-at-r1/orch/decisions.md"
+X4_OUT="$(cd "$TA" && node scripts/wow/status.mjs --json --run 260921-at-r1 | python3 -c "import json,sys; d=json.load(sys.stdin); r=[x for x in d['runs'] if x['id']=='260921-at-r1'][0]; print(r['handbacks']['reports'])")"
+[ "$X4_OUT" = "5" ] \
+  && { echo "  ok   a near-miss heading at the top still counts the file as a report (ADV-R15a-09 control)"; PASS=$((PASS+1)); } \
+  || { echo "  FAIL near-miss at the top: status counts '$X4_OUT' reports, want 5 (ADV-R15a-09 control)"; FAIL=$((FAIL+1)); }
+rm -f "$TA/runs/260921-at-r1/orch/decisions.md"
+rm -f "$TA/runs/260921-at-r1/orch/precedent-1.md"
 printf '# RUN-REPORT\n\n## audit triggers\n\n| AT-6 orch context clears | 5 — HIT | ev:commit{%s} |\n' "$ASHA" > "$TA/runs/260921-at-r1/RUN-REPORT.md"
 Y_OUT="$(cd "$TA" && node scripts/wow/status.mjs --json --run 260921-at-r1 | python3 -c "import json,sys; print(json.load(sys.stdin)['auditTriggers']['AT-6']['value'])")"
 [ "$Y_OUT" = "5" ] \
@@ -768,4 +818,310 @@ B1_OUT="$(cd "$TA" && node scripts/wow/status.mjs --json --run 260921-at-r1 | py
 [ "$B1_OUT" = "0 0" ] \
   && { echo "  ok   a ~~~-fenced or indented example table does not count as BLOCKED rows / AT-3 (audit B1)"; PASS=$((PASS+1)); } \
   || { echo "  FAIL AT-3 inflated by a fenced/indented example: got '$B1_OUT', want '0 0' (audit B1)"; FAIL=$((FAIL+1)); }
+# ======================= v0.7.7 (R15, builder B5) ============================
+stj() { ( cd "$1" && node scripts/wow/status.mjs --json ${3:+--run "$3"} | python3 -c "$2" ); }
+# ---- prodsim/F-122: the HANDOFF advisory bounds bytes as well as lines -------
+mkdir -p "$TA/runs/260922-hb-r1"
+python3 - "$TA/runs/260922-hb-r1/HANDOFF.md" <<'PY'
+import sys
+secs = "## position\nhere\n\n## active-constraints\nnone\n\n## parked\nnone\n\n## pointers\nnone\n\n## resume\nnext\nclears: 0\n"
+open(sys.argv[1], "w").write(secs + "x" * 9000 + "\n")
+PY
+HB_OUT="$(stj "$TA" "import json,sys; r=[x for x in json.load(sys.stdin)['runs'] if x['id']=='260922-hb-r1'][0]; print(r['handoffOverLimit'], r['handoffLines'] <= 80, r['handoffBytes'] > 8000)")"
+[ "$HB_OUT" = "True True True" ] \
+  && { echo "  ok   a HANDOFF under 80 lines and over the byte bound is over the limit (prodsim/F-122)"; PASS=$((PASS+1)); } \
+  || { echo "  FAIL long-line HANDOFF not reported: got '$HB_OUT' (prodsim/F-122)"; FAIL=$((FAIL+1)); }
+HB_TXT="$(cd "$TA" && node scripts/wow/status.mjs 2>&1)"
+case "$HB_TXT" in *"bytes, over the 80-line / 8000-byte limit"*) echo "  ok   the advisory line names both bounds (prodsim/F-122)"; PASS=$((PASS+1)) ;; *) echo "  FAIL byte advisory not rendered (prodsim/F-122)"; FAIL=$((FAIL+1)) ;; esac
+python3 - "$TA/runs/260922-hb-r1/HANDOFF.md" <<'PY'
+import sys
+secs = "## position\nhere\n\n## active-constraints\nnone\n\n## parked\nnone\n\n## pointers\nnone\n\n## resume\nnext\nclears: 0\n"
+open(sys.argv[1], "w").write(secs + ("x" * 90 + "\n") * 40)
+PY
+HB_OUT="$(stj "$TA" "import json,sys; r=[x for x in json.load(sys.stdin)['runs'] if x['id']=='260922-hb-r1'][0]; print(r['handoffOverLimit'], r['handoffProblems'])")"
+[ "$HB_OUT" = "False []" ] \
+  && { echo "  ok   control: the same weight wrapped under both bounds is not over the limit, and a complete HANDOFF has no structure advisory (prodsim/F-122, advisor/F-207)"; PASS=$((PASS+1)); } \
+  || { echo "  FAIL wrapped HANDOFF misreported: got '$HB_OUT' (prodsim/F-122)"; FAIL=$((FAIL+1)); }
+# ---- advisor/F-207: a HANDOFF rewrite that loses structure is SAID ----------
+printf '# HANDOFF\n\n## position\nwave 1\n\n## active-constraints\nnone\n\np0-record: billing = fresh\np0-record: auth = not-required\n\n## parked\nnone\n\n## pointers\nnone\n\n## decisions log\nD-1 kept\n\n## resume\nnext\nclears: 0\n' > "$TA/runs/260922-hb-r1/HANDOFF.md"
+( cd "$TA" && git add -A >/dev/null && git commit -qm "handoff [WOW:publish]" --no-verify )
+printf '# HANDOFF\n\n## position\nwave 2\n\n## active-const\nnone\n\np0-record: billing = fresh\n\n## resume\nnext\nclears: 0\n' > "$TA/runs/260922-hb-r1/HANDOFF.md"
+HS_TXT="$(cd "$TA" && node scripts/wow/status.mjs 2>&1 | grep 'HANDOFF structure')"
+hs_has() { case "$HS_TXT" in *"$1"*) echo "  ok   $2"; PASS=$((PASS+1)) ;; *) echo "  FAIL $2"; echo "       got: $HS_TXT"; FAIL=$((FAIL+1)) ;; esac; }
+hs_has "no '## parked' section" "a dropped section is named (advisor/F-207)"
+hs_has "no '## active-constraints' section" "a heading cut mid-word is a missing section (advisor/F-207)"
+hs_has "1 p0-record line(s) present at HEAD are missing: p0-record: auth = not-required" "a p0-record line lost in the rewrite is named against HEAD (advisor/F-207)"
+hs_has "heading(s) present at HEAD are gone: ## decisions log" "a consumer section lost in the rewrite is named (advisor/F-207)"
+( cd "$TA" && git add -A >/dev/null && git commit -qm "damaged handoff [WOW:publish]" --no-verify )
+HS_TXT="$(cd "$TA" && node scripts/wow/status.mjs 2>&1 | grep 'HANDOFF structure')"
+hs_has "p0-record line(s) present at " "after the damage is COMMITTED the loss is still named, against the previous version (advisor/F-207)"
+( cd "$TA" && git commit -qm "damaged handoff landed — advisory, never a block [WOW:publish]" --allow-empty ) \
+  && { echo "  ok   control: the structure report is advisory — the hooks let the commit land (advisor/F-207)"; PASS=$((PASS+1)); } \
+  || { echo "  FAIL the HANDOFF advisory blocked a commit (advisor/F-207)"; FAIL=$((FAIL+1)); }
+rm -rf "$TA/runs/260922-hb-r1"; ( cd "$TA" && git add -A >/dev/null && git commit -qm "drop [WOW:publish]" --no-verify )
+# ---- engine/F-152: AT-3 counts ROOT blockers, not cascade rows --------------
+at3() { stj "$TA" "import json,sys; d=json.load(sys.stdin); r=[x for x in d['runs'] if x['id']=='260921-at-r1'][0]; a=d['auditTriggers']['AT-3']; print(a['value'], a['hit'], r['statuses']['BLOCKED'])" 260921-at-r1; }
+{ printf '# RUN-REPORT\n\n## completed\n| id | status | ref |\n|---|---|---|\n| T01 | PARKED | PARK-U2-01 |\n'; for n in 2 3 4 5 6 7 8; do printf '| T0%s | BLOCKED(cascade:PARK-U2-01) | PARK-U2-01 |\n' "$n"; done; } > "$TA/runs/260921-at-r1/RUN-REPORT.md"
+AT3="$(at3)"
+[ "$AT3" = "1 False 7" ] \
+  && { echo "  ok   seven rows cascading from ONE park are one blocker: AT-3 = 1, not hit; the row count stays 7 (engine/F-152)"; PASS=$((PASS+1)); } \
+  || { echo "  FAIL AT-3 cascade roots: got '$AT3', want '1 False 7' (engine/F-152)"; FAIL=$((FAIL+1)); }
+AT3_TXT="$(cd "$TA" && node scripts/wow/status.mjs --run 260921-at-r1 2>&1)"
+case "$AT3_TXT" in *"1 root blocker(s) across 7 BLOCKED row(s)"*) echo "  ok   the AT-3 line says both numbers (engine/F-152)"; PASS=$((PASS+1)) ;; *) echo "  FAIL AT-3 note does not name roots and rows (engine/F-152)"; FAIL=$((FAIL+1)) ;; esac
+printf '# RUN-REPORT\n\n## completed\n| id | status | ref |\n|---|---|---|\n| T02 | BLOCKED(cascade:PARK-U2-01) | PARK-U2-01 |\n| T03 | BLOCKED(cascade:PARK-U2-01) | PARK-U2-01 |\n| T04 | BLOCKED(cascade:PARK-U3-01) | PARK-U3-01 |\n' > "$TA/runs/260921-at-r1/RUN-REPORT.md"
+AT3="$(at3)"
+[ "$AT3" = "2 True 3" ] \
+  && { echo "  ok   control: two different cascade sources are two blockers — AT-3 hit (engine/F-152)"; PASS=$((PASS+1)); } \
+  || { echo "  FAIL two cascade sources: got '$AT3', want '2 True 3' (engine/F-152)"; FAIL=$((FAIL+1)); }
+printf '# RUN-REPORT\n\n## completed\n| id | status | ref |\n|---|---|---|\n| T02 | BLOCKED | PARK-U2-01 |\n| T03 | BLOCKED | PARK-U2-02 |\n' > "$TA/runs/260921-at-r1/RUN-REPORT.md"
+AT3="$(at3)"
+[ "$AT3" = "2 True 2" ] \
+  && { echo "  ok   control: plain BLOCKED rows each count themselves, as before (engine/F-152)"; PASS=$((PASS+1)); } \
+  || { echo "  FAIL plain BLOCKED rows: got '$AT3', want '2 True 2' (engine/F-152)"; FAIL=$((FAIL+1)); }
+# ---- platform/F-109 in the deriver: double-backtick spans are mentions -------
+printf '# RUN-REPORT\n\n## completed\n| id | status | ref |\n|---|---|---|\n| T02 | ``BLOCKED`` is what the cell would say | - |\n| T03 | `BLOCKED` single | - |\n' > "$TA/runs/260921-at-r1/RUN-REPORT.md"
+AT3="$(at3)"
+[ "$AT3" = "0 False 0" ] \
+  && { echo "  ok   a double-backticked status word is a mention to the deriver too (platform/F-109)"; PASS=$((PASS+1)); } \
+  || { echo "  FAIL double-backticked BLOCKED counted: got '$AT3', want '0 False 0' (platform/F-109)"; FAIL=$((FAIL+1)); }
+printf '# Requirements\n\n| id | what | status | ev |\n|---|---|---|---|\n| REQ-001 | a | COMPLETED | ``ev:commit{%s}`` |\n| REQ-002 | b | COMPLETED | ev:commit{%s} |\n' "$ASHA" "$ASHA" > "$TA/docs/REQUIREMENTS.md"
+UNC="$(stj "$TA" "import json,sys; print(json.load(sys.stdin)['requirements']['uncited'])")"
+[ "$UNC" = "1" ] \
+  && { echo "  ok   a double-backticked citation is uncited to the deriver, as GATE-3 grades it; the bare one is cited (platform/F-109)"; PASS=$((PASS+1)); } \
+  || { echo "  FAIL requirements.uncited: got '$UNC', want '1' (platform/F-109)"; FAIL=$((FAIL+1)); }
+rm -f "$TA/docs/REQUIREMENTS.md"
+# ---- engine/F-154: "modified since install" reaches the reader with a routing duty
+TM="$(new_target f154)"
+( cd "$PKG_DIR" && bash install.sh "$TM" >/dev/null 2>&1 )
+( cd "$TM" && git add -A >/dev/null && git commit -qm "install [WOW:publish]" --no-verify )
+SW_CLEAN="$( cd "$TM" && bash scripts/wow/gates.sh sweep --summary 2>&1 )"
+case "$SW_CLEAN" in *"modified since install"*) echo "  FAIL a clean install prints a modified-since-install advisory (engine/F-154 control)"; FAIL=$((FAIL+1)) ;; *) echo "  ok   control: a clean install's sweep --summary carries no advisory line (engine/F-154)"; PASS=$((PASS+1)) ;; esac
+printf '\nA tool refusal is parked.\n' >> "$TM/docs/process/P3-RUN.md"
+SW_OUT="$( cd "$TM" && bash scripts/wow/gates.sh sweep --summary 2>&1 )"
+case "$SW_OUT" in
+  *"advisory: package-owned file(s) modified since install (1): docs/process/P3-RUN.md"*) echo "  ok   sweep --summary carries the modified-since-install advisory under PASS parity (engine/F-154)"; PASS=$((PASS+1)) ;;
+  *) echo "  FAIL sweep --summary dropped the advisory (engine/F-154)"; echo "$SW_OUT" | sed 's/^/       /'; FAIL=$((FAIL+1)) ;;
+esac
+case "$SW_OUT" in *"PASS parity"*"the ORCH routes each"*) echo "  ok   the advisory stays non-blocking and names who routes it (engine/F-154)"; PASS=$((PASS+1)) ;; *) echo "  FAIL advisory turned parity red or names no router (engine/F-154)"; FAIL=$((FAIL+1)) ;; esac
+ST_OUT="$( cd "$TM" && node scripts/wow/status.mjs 2>&1 )"
+case "$ST_OUT" in *"1 package-owned file(s) modified since install (content digest differs): docs/process/P3-RUN.md"*) echo "  ok   status.mjs Installation names the modified package file (engine/F-154)"; PASS=$((PASS+1)) ;; *) echo "  FAIL status.mjs silent on a modified package file (engine/F-154)"; FAIL=$((FAIL+1)) ;; esac
+# ---- engine/F-136: a plain install refuses to overwrite it; nothing is written
+R_OUT="$( cd "$PKG_DIR" && bash install.sh "$TM" 2>&1 )"; R_RC=$?
+if [ "$R_RC" -ne 0 ] && case "$R_OUT" in *"modified since install: docs/process/P3-RUN.md"*) true ;; *) false ;; esac \
+   && grep -q 'A tool refusal is parked' "$TM/docs/process/P3-RUN.md"; then
+  echo "  ok   REFUSED: a plain re-install names the locally modified package file, exits non-zero and leaves it untouched (engine/F-136)"; PASS=$((PASS+1))
+else echo "  FAIL a plain re-install overwrote (or did not name) a locally modified package file, rc=$R_RC (engine/F-136)"; echo "$R_OUT" | head -6 | sed 's/^/       /'; FAIL=$((FAIL+1)); fi
+case "$R_OUT" in *"wrote "*) echo "  FAIL the refused install wrote something before refusing (engine/F-136)"; FAIL=$((FAIL+1)) ;; *) echo "  ok   the refusal happens before the first write (engine/F-136)"; PASS=$((PASS+1)) ;; esac
+C_OUT="$( cd "$PKG_DIR" && bash install.sh --check "$TM" 2>&1 )" || true
+case "$C_OUT" in *"LOCAL    modified since install: docs/process/P3-RUN.md"*) echo "  ok   --check lists the file at FILE granularity, as a local modification (engine/F-136)"; PASS=$((PASS+1)) ;; *) echo "  FAIL --check does not name the locally modified file (engine/F-136)"; FAIL=$((FAIL+1)) ;; esac
+printf 'our own notes\n' > "$TM/docs/process/OUR-NOTES.md"; ( cd "$TM" && git add docs/process/OUR-NOTES.md )
+R_OUT="$( cd "$PKG_DIR" && bash install.sh "$TM" 2>&1 )"
+case "$R_OUT" in *"local file in a package directory: docs/process/OUR-NOTES.md"*) echo "  ok   REFUSED: a tracked consumer file the install would DELETE from a package directory is named too (engine/F-136 class)"; PASS=$((PASS+1)) ;; *) echo "  FAIL a consumer file in a package directory would be pruned unannounced (engine/F-136)"; FAIL=$((FAIL+1)) ;; esac
+F_OUT="$( cd "$PKG_DIR" && bash install.sh --force-package "$TM" 2>&1 )"; F_RC=$?
+if [ "$F_RC" -eq 0 ] && ! grep -q 'A tool refusal is parked' "$TM/docs/process/P3-RUN.md" \
+   && case "$F_OUT" in *"forced   modified since install: docs/process/P3-RUN.md"*) true ;; *) false ;; esac; then
+  echo "  ok   --force-package overwrites it and says which file it overwrote (engine/F-136)"; PASS=$((PASS+1))
+else echo "  FAIL --force-package did not overwrite-and-name, rc=$F_RC (engine/F-136)"; FAIL=$((FAIL+1)); fi
+R_OUT="$( cd "$PKG_DIR" && bash install.sh "$TM" 2>&1 )" \
+  && { echo "  ok   control: an untouched re-install is still a plain, successful upgrade (engine/F-136)"; PASS=$((PASS+1)); } \
+  || { echo "  FAIL an untouched re-install was refused (engine/F-136)"; echo "$R_OUT" | head -5 | sed 's/^/       /'; FAIL=$((FAIL+1)); }
+# ---- prodsim/F-117: --check previews what the new engine will turn red ------
+mkdir -p "$TM/runs/260923-up-r1/reports"
+printf '# U1\n## hand-back\nverdict: all COMPLETED\nids: none\npointers: body\nparked: none\n\n## body\nnothing\n' > "$TM/runs/260923-up-r1/reports/U1.md"
+( cd "$TM" && git add -A >/dev/null && git commit -qm "a report written under the installed rules [WOW:publish]" --no-verify )
+NEWPKG="$WORK/newpkg"; mkdir -p "$NEWPKG"
+( cd "$PKG_DIR" && tar cf - --exclude .git . ) | ( cd "$NEWPKG" && tar xf - )
+python3 - "$NEWPKG/scripts/wow/formats.json" <<'PY'
+import json, re, sys
+p = sys.argv[1]; s = open(p, encoding="utf-8").read()
+s2, n = re.subn(r'("handback"\s*:\s*\{[\s\S]*?"max_lines"\s*:\s*)[0-9]+', r'\g<1>1', s, count=1)
+assert n == 1
+open(p, "w", encoding="utf-8").write(s2); json.load(open(p))
+PY
+UP_OUT="$( bash "$NEWPKG/install.sh" --check "$TM" 2>&1 )" || true
+case "$UP_OUT" in
+  *"upgrade impact (prodsim/F-117)"*"WILL GO RED  gate-15"*) echo "  ok   --check names the gate a stricter package engine will turn red, before anything is installed (prodsim/F-117)"; PASS=$((PASS+1)) ;;
+  *) echo "  FAIL --check gives no upgrade-impact preview of a gate going red (prodsim/F-117)"; echo "$UP_OUT" | tail -8 | sed 's/^/       /'; FAIL=$((FAIL+1)) ;;
+esac
+case "$UP_OUT" in *"runs/260923-up-r1/reports/U1.md"*) echo "  ok   the preview quotes the failing line, naming the artifact (prodsim/F-117)"; PASS=$((PASS+1)) ;; *) echo "  FAIL the preview does not name the artifact (prodsim/F-117)"; FAIL=$((FAIL+1)) ;; esac
+[ -z "$( cd "$TM" && git status --porcelain )" ] \
+  && { echo "  ok   the preview changed nothing in the target (prodsim/F-117)"; PASS=$((PASS+1)); } \
+  || { echo "  FAIL --check left changes in the target (prodsim/F-117)"; FAIL=$((FAIL+1)); }
+NEWPKG2="$WORK/newpkg2"; mkdir -p "$NEWPKG2"
+( cd "$PKG_DIR" && tar cf - --exclude .git . ) | ( cd "$NEWPKG2" && tar xf - )
+printf '\n# a release that changes no verdict\n' >> "$NEWPKG2/scripts/wow/gates.py"
+UP_OUT="$( bash "$NEWPKG2/install.sh" --check "$TM" 2>&1 )" || true
+case "$UP_OUT" in *"WILL GO RED"*) echo "  FAIL a verdict-neutral engine change was previewed as a red (prodsim/F-117 control)"; FAIL=$((FAIL+1)) ;; *"no gate changes verdict"*) echo "  ok   control: an engine change that moves no verdict previews as 'no gate changes verdict' (prodsim/F-117)"; PASS=$((PASS+1)) ;; *) echo "  FAIL no preview block for a drifted engine (prodsim/F-117 control)"; FAIL=$((FAIL+1)) ;; esac
+UP_OUT="$( cd "$PKG_DIR" && bash install.sh --check "$TM" 2>&1 )" || true
+case "$UP_OUT" in *"upgrade impact"*) echo "  FAIL an identical engine was previewed (prodsim/F-117 control)"; FAIL=$((FAIL+1)) ;; *) echo "  ok   control: no engine drift, no preview (prodsim/F-117)"; PASS=$((PASS+1)) ;; esac
+# ---- DEV-R15-01 (R15b): a close form that is red under BOTH engines must still
+# show the refusal the package engine ADDS, and the block must say what it ran.
+# Fixture: an active run mid-P4 — its requirement row not yet updated (red under
+# any engine), a walk whose class the stricter package no longer reads.
+TM3="$WORK/tm3"; cp -R "$TM" "$TM3"
+mkdir -p "$TM3/runs/260924-dev-r1" "$TM3/docs/spec"
+printf '# SPEC dev\nrequirements: REQ-901\n' > "$TM3/docs/spec/SPEC-dev-v1.md"
+[ -f "$TM3/docs/REQUIREMENTS.md" ] || printf '| REQ | R | S |\n|---|---|---|\n' > "$TM3/docs/REQUIREMENTS.md"
+printf '| REQ-901 | preview fixture | OPEN |\n' >> "$TM3/docs/REQUIREMENTS.md"
+printf '# PLAN\nspec: docs/spec/SPEC-dev-v1.md\n' > "$TM3/runs/260924-dev-r1/PLAN.md"
+printf '# RUN-REPORT\n\n| id | status | ref |\n|---|---|---|\n| 260924-dev-r1.T01 | PARKED | PARK-U1-01 |\n' > "$TM3/runs/260924-dev-r1/RUN-REPORT.md"
+printf '| item | class | disposition |\n|---|---|---|\n| 260924-dev-r1.T01 | defer | next run |\n' > "$TM3/runs/260924-dev-r1/walk-G4.md"
+( cd "$TM3" && git add -A >/dev/null && git commit -qm "an in-flight run, mid-P4 [WOW:publish]" --no-verify )
+NEWPKG3="$WORK/newpkg3"; mkdir -p "$NEWPKG3"
+( cd "$PKG_DIR" && tar cf - --exclude .git . ) | ( cd "$NEWPKG3" && tar xf - )
+python3 - "$NEWPKG3/scripts/wow/formats.json" <<'PY'
+import json, re, sys
+p = sys.argv[1]; s = open(p, encoding="utf-8").read()
+s2, n = re.subn(r'("walk_classes"\s*:\s*\[[^\]]*?)"defer",\s*', r'\g<1>', s, count=1)
+assert n == 1
+open(p, "w", encoding="utf-8").write(s2); json.load(open(p))
+PY
+UP_OUT="$( bash "$NEWPKG3/install.sh" --check "$TM3" 2>&1 )" || true
+case "$UP_OUT" in
+  *"STAYS RED, NEW REFUSAL  gate-2 --close --run 260924-dev-r1"*"not a walk class"*) echo "  ok   a close form red under BOTH engines still shows the refusal the package engine adds (DEV-R15-01)"; PASS=$((PASS+1)) ;;
+  *) echo "  FAIL the preview hid a new refusal behind an already-red close form (DEV-R15-01)"; echo "$UP_OUT" | tail -12 | sed 's/^/       /'; FAIL=$((FAIL+1)) ;;
+esac
+case "$UP_OUT" in *"no gate changes verdict"*) echo "  FAIL the preview said 'no gate changes verdict' over a new refusal (DEV-R15-01)"; FAIL=$((FAIL+1)) ;; *) echo "  ok   …and does not say 'no gate changes verdict' over it (DEV-R15-01)"; PASS=$((PASS+1)) ;; esac
+case "$UP_OUT" in
+  *"previewed: sweep"*"for each active run (260924-dev-r1): gate-2 --close, gate-8, gate-13, gate-9 --gate G4"*"NOT previewed: uncommitted work"*) echo "  ok   the block names the forms it ran and the ones it did not (DEV-R15-01)"; PASS=$((PASS+1)) ;;
+  *) echo "  FAIL the preview does not state its coverage (DEV-R15-01)"; echo "$UP_OUT" | tail -6 | sed 's/^/       /'; FAIL=$((FAIL+1)) ;;
+esac
+[ -z "$( cd "$TM3" && git status --porcelain )" ] \
+  && { echo "  ok   the wider preview still changes nothing in the target (DEV-R15-01)"; PASS=$((PASS+1)); } \
+  || { echo "  FAIL --check left changes in the target (DEV-R15-01)"; FAIL=$((FAIL+1)); }
+# control: the SAME in-flight run under a verdict-neutral package — red under both, same lines, nothing reported
+UP_OUT="$( bash "$NEWPKG2/install.sh" --check "$TM3" 2>&1 )" || true
+case "$UP_OUT" in
+  *"STAYS RED"*|*"WILL GO RED"*) echo "  FAIL a close form that is red for the SAME reason under both engines was reported as a change (DEV-R15-01 control)"; echo "$UP_OUT" | grep -A3 "RED" | head -8 | sed 's/^/       /'; FAIL=$((FAIL+1)) ;;
+  *"no gate changes verdict and no previewed form gains a refusal line"*"that is NOT 'nothing will go red'"*) echo "  ok   control: red under both engines for the same reason is not a change — and 'no change' says what it does not mean (DEV-R15-01)"; PASS=$((PASS+1)) ;;
+  *) echo "  FAIL no preview verdict line (DEV-R15-01 control)"; echo "$UP_OUT" | tail -6 | sed 's/^/       /'; FAIL=$((FAIL+1)) ;;
+esac
+# ---- ADV-R16-04 (R16b): the scratch copy carries the target's refs. Fixture: a
+# run whose requirement row was updated between wow/<run>/base and HEAD by a
+# commit WITHOUT the run trailer — `gate-2 --close` is PASS in the repo only
+# because the base branch exists. A plain clone has no such branch (only the
+# checked-out one), graded the row "never updated", and the preview's "now"
+# verdict was that of a ref environment the repo does not have.
+TM4="$WORK/tm 4"; cp -R "$TM" "$TM4"
+( cd "$TM4" && mkdir -p runs/260925-ref-r1 docs/spec \
+  && printf '# SPEC ref\nrequirements: REQ-902\n' > docs/spec/SPEC-ref-v1.md \
+  && { [ -f docs/REQUIREMENTS.md ] || printf '| REQ | R | S |\n|---|---|---|\n' > docs/REQUIREMENTS.md; } \
+  && printf '| REQ-902 | ref fixture | OPEN |\n' >> docs/REQUIREMENTS.md \
+  && git add -A >/dev/null && git commit -qm "P1: spec and row [WOW:publish]" --no-verify \
+  && git branch wow/260925-ref-r1/base && git checkout -q -b wow/260925-ref-r1/int \
+  && printf '# PLAN\nspec: docs/spec/SPEC-ref-v1.md\n' > runs/260925-ref-r1/PLAN.md \
+  && git add -A >/dev/null && git commit -qm "plan [T:260925-ref-r1]" --no-verify )
+replace_in_file "$TM4/docs/REQUIREMENTS.md" "| REQ-902 | ref fixture | OPEN |" "| REQ-902 | ref fixture | COMPLETED ev:commit{abc1234} |"
+( cd "$TM4" \
+  && printf '# RUN-REPORT\n\n| id | status | ref |\n|---|---|---|\n| 260925-ref-r1.T01 | PARKED | PARK-U1-01 |\n' > runs/260925-ref-r1/RUN-REPORT.md \
+  && printf '| item | class | disposition |\n|---|---|---|\n| 260925-ref-r1.T01 | defer | next run |\n' > runs/260925-ref-r1/walk-G4.md \
+  && git add -A >/dev/null && git commit -qm "P4 bookkeeping, no run trailer [WOW:publish]" --no-verify && git tag ref-fixture-tag )
+REFS_BEFORE="$( cd "$TM4" && git for-each-ref | cksum )"
+if ( cd "$TM4" && bash scripts/wow/gates.sh gate-2 --close --run 260925-ref-r1 >/dev/null 2>&1 ); then
+  echo "  ok   premise: gate-2 --close is PASS in the repo itself, through wow/<run>/base...HEAD (ADV-R16-04)"; PASS=$((PASS+1))
+else echo "  FAIL premise: the fixture's gate-2 --close is not PASS in the repo (ADV-R16-04)"; FAIL=$((FAIL+1)); fi
+UP_OUT="$( bash "$NEWPKG3/install.sh" --check "$TM4" 2>&1 )" || true
+case "$UP_OUT" in
+  *"WILL GO RED  gate-2 --close --run 260925-ref-r1: PASS now, FAIL under the package engine"*) echo "  ok   the preview's 'now' is the repo's own verdict: the scratch copy has the run's base branch (ADV-R16-04)"; PASS=$((PASS+1)) ;;
+  *) echo "  FAIL the preview graded gate-2 --close in a copy without wow/<run>/base — its 'now' verdict is not the repo's (ADV-R16-04)"; echo "$UP_OUT" | grep -A14 "upgrade impact" | cut -c1-220 | sed 's/^/       /'; FAIL=$((FAIL+1)) ;;
+esac
+case "$UP_OUT" in
+  *"STAYS RED, NEW REFUSAL  gate-2 --close --run 260925-ref-r1"*|*"never updated in run 260925-ref-r1"*) echo "  FAIL the preview reports the row 'never updated' — true only of a clone with no base branch (ADV-R16-04)"; FAIL=$((FAIL+1)) ;;
+  *) echo "  ok   …and no refusal that exists only in a branch-less clone is printed (ADV-R16-04)"; PASS=$((PASS+1)) ;;
+esac
+[ -z "$( cd "$TM4" && git status --porcelain )" ] && [ "$( cd "$TM4" && git for-each-ref | cksum )" = "$REFS_BEFORE" ] \
+  && [ -z "$( cd "$TM4" && git remote )" ] && [ "$( cd "$TM4" && git worktree list | wc -l | tr -d ' ' )" = "1" ] \
+  && { echo "  ok   the target (a path with a space) is untouched: no change, no ref, no remote, no worktree added (ADV-R16-04)"; PASS=$((PASS+1)); } \
+  || { echo "  FAIL --check changed the target's tree, refs, remotes or worktrees (ADV-R16-04)"; FAIL=$((FAIL+1)); }
+# a ref the copy cannot reproduce (the target hides it from fetch): the block says so and prints no verdict
+( cd "$TM4" && git config uploadpack.hideRefs refs/heads/wow/260925-ref-r1/base )
+UP_OUT="$( bash "$NEWPKG3/install.sh" --check "$TM4" 2>&1 )" || true
+case "$UP_OUT" in
+  *"WILL GO RED"*|*"STAYS RED"*|*"no gate changes verdict"*) echo "  FAIL a verdict was printed from a copy that lacks one of the target's refs (ADV-R16-04)"; FAIL=$((FAIL+1)) ;;
+  *"NOT previewed — the scratch copy could not reproduce the target's refs"*"refs/heads/wow/260925-ref-r1/base"*) echo "  ok   a ref that cannot be reproduced: the preview names it and prints no verdict (ADV-R16-04)"; PASS=$((PASS+1)) ;;
+  *) echo "  FAIL the preview does not say which ref it could not reproduce (ADV-R16-04)"; echo "$UP_OUT" | tail -5 | cut -c1-220 | sed 's/^/       /'; FAIL=$((FAIL+1)) ;;
+esac
+rm -rf "$TM4"
+rm -rf "$TM3" "$NEWPKG3"
+# ---- engine/F-126: the seeded permission policy carries no rule the host never matches
+# (python written to a file first: bash 3.2 cannot parse a heredoc inside $( ))
+PY126="$WORK/f126.py"
+cat > "$PY126" <<'PY'
+import json, re, sys
+perm = json.load(open(sys.argv[1]))["permissions"]
+inert = [r for k in ("allow", "deny", "ask") for r in perm.get(k, [])
+         if re.match(r"^(Write|NotebookEdit|MultiEdit|Glob|Grep)\((?!\*\))", r)]
+twins = [t for t in ("Edit(./secrets/**)", "Edit(./.env)", "Edit(./.env.*)") if t not in perm["deny"]]
+print("inert=%s missing-edit=%s" % (",".join(inert) or "none", ",".join(twins) or "none"))
+PY
+POL126="$( python3 "$PY126" "$PKG_DIR/scripts/wow/permissions-policy.json" 2>&1 )"
+if [ -f "$PKG_DIR/scripts/wow/permissions-policy.json" ]; then
+  case "$POL126" in "inert=none "*) echo "  ok   the policy template seeds no Write/NotebookEdit/MultiEdit/Glob/Grep path rule — the host never matches one (engine/F-126)"; PASS=$((PASS+1)) ;; *) echo "  FAIL inert path rule(s) in the seeded policy: $POL126 (engine/F-126)"; FAIL=$((FAIL+1)) ;; esac
+  case "$POL126" in *"missing-edit=none") echo "  ok   control: the Edit(path) denies that do the work are all still seeded (engine/F-126)"; PASS=$((PASS+1)) ;; *) echo "  FAIL an Edit(path) deny went missing with its Write twin: $POL126 (engine/F-126)"; FAIL=$((FAIL+1)) ;; esac
+fi
+# ---- PO ruling 2026-12-04 (A17 walked): the engine/F-136 refusal on a FIRST
+# install. A brownfield project with its own files under docs/process/ lost
+# them to the prune — an untracked one for good — with one "removed" line.
+B1="$(mktemp -d)"
+( cd "$B1" && git init -q . && git config user.email t@t && git config user.name t \
+  && mkdir -p docs/process && printf '# our release process\n' > docs/process/RELEASE.md \
+  && printf '# our own formats\n' > docs/process/FORMATS.md && printf 'r\n' > README.md \
+  && printf 'docs/process/scratch.tmp\n' > .gitignore \
+  && git add -A >/dev/null && git commit -qm "init" \
+  && printf 'not committed\n' > docs/process/NOTES.md && printf 'x\n' > docs/process/scratch.tmp )
+B_OUT="$( bash "$INSTALL" "$B1" 2>&1 )"; B_RC=$?
+if [ "$B_RC" -eq 6 ] && [ -f "$B1/docs/process/RELEASE.md" ] && [ -f "$B1/docs/process/NOTES.md" ] \
+   && [ "$(cat "$B1/docs/process/FORMATS.md")" = "# our own formats" ]; then
+  echo "  ok   REFUSED: a FIRST install into a project with its own files in a package directory exits 6 and leaves them untouched (A17, engine/F-136 class)"; PASS=$((PASS+1))
+else echo "  FAIL a first install deleted or overwrote the project's own files, or did not refuse, rc=$B_RC (A17)"; echo "$B_OUT" | tail -5 | sed 's/^/       /'; FAIL=$((FAIL+1)); fi
+case "$B_OUT" in
+  *"docs/process/RELEASE.md (not in the package"*"docs/process/FORMATS.md (the install would OVERWRITE it)"*"docs/process/NOTES.md (not in the package"*"FIRST install"*)
+    echo "  ok   the refusal names the tracked file, the UNTRACKED file and the same-named file, and says it is a first install (A17)"; PASS=$((PASS+1)) ;;
+  *) echo "  FAIL the first-install refusal does not name all three files (A17)"; echo "$B_OUT" | tail -6 | sed 's/^/       /'; FAIL=$((FAIL+1)) ;;
+esac
+if [ ! -e "$B1/scripts/wow/gates.py" ] && [ ! -e "$B1/CLAUDE.md" ] && [ ! -d "$B1/.claude" ]; then
+  echo "  ok   the first-install refusal happens before the first write (A17)"; PASS=$((PASS+1))
+else echo "  FAIL the refused first install wrote something (A17)"; FAIL=$((FAIL+1)); fi
+case "$B_OUT" in *"local file in a package directory: docs/process/scratch.tmp"*) echo "  ok   a GIT-IGNORED file in a package directory is named too — it is as unrecoverable as an untracked one (ADV-R20-02)"; PASS=$((PASS+1)) ;;
+  *) echo "  FAIL a git-ignored project file would be deleted by the first install without being named (ADV-R20-02)"; FAIL=$((FAIL+1)) ;; esac
+BC_OUT="$( bash "$INSTALL" --check "$B1" 2>&1 )"
+case "$BC_OUT" in *"LOCAL    local file in a package directory: docs/process/NOTES.md"*"would be a FIRST install"*)
+    echo "  ok   --check lists the same files before a first install (A17)"; PASS=$((PASS+1)) ;;
+  *) echo "  FAIL --check does not list the project's own files before a first install (A17)"; FAIL=$((FAIL+1)) ;; esac
+BF_OUT="$( bash "$INSTALL" --force-package "$B1" 2>&1 )"; BF_RC=$?
+if [ "$BF_RC" -eq 0 ] && [ -f "$B1/scripts/wow/gates.py" ] && [ ! -e "$B1/docs/process/NOTES.md" ]; then
+  case "$BF_OUT" in *"forced   local file in a package directory: docs/process/NOTES.md"*)
+      echo "  ok   --force-package installs and names every file it overwrote or deleted (A17)"; PASS=$((PASS+1)) ;;
+    *) echo "  FAIL --force-package did not name what it destroyed (A17)"; FAIL=$((FAIL+1)) ;; esac
+else echo "  FAIL --force-package did not complete a first install, rc=$BF_RC (A17)"; FAIL=$((FAIL+1)); fi
+B2="$(mktemp -d)"
+( cd "$B2" && git init -q . && git config user.email t@t && git config user.name t \
+  && mkdir -p docs/process docs/guides && cp "$PKG_DIR/docs/process/LANES.md" docs/process/LANES.md \
+  && printf '# guide\n' > docs/guides/HOWTO.md && git add -A >/dev/null && git commit -qm "init" )
+B2_OUT="$( bash "$INSTALL" "$B2" 2>&1 )"; B2_RC=$?
+if [ "$B2_RC" -eq 0 ] && [ -f "$B2/docs/guides/HOWTO.md" ] && [ -f "$B2/scripts/wow/gates.py" ]; then
+  echo "  ok   control: a first install beside the project's OTHER documentation, and over a byte-identical package file, is not refused (A17)"; PASS=$((PASS+1))
+else echo "  FAIL a clean first install was refused, rc=$B2_RC (A17)"; echo "$B2_OUT" | tail -5 | sed 's/^/       /'; FAIL=$((FAIL+1)); fi
+rm -rf "$B1" "$B2"
+
+# ---- advisor/F-211: a shipped machine file names no run id ------------------
+PY211="$WORK/f211.py"
+cat > "$PY211" <<'PY'
+import json, os, re, sys
+root = sys.argv[1]
+F = json.load(open(os.path.join(root, "scripts", "wow", "formats.json"), encoding="utf-8"))
+pat = re.compile(r"(?<![0-9A-Za-z-])" + F["ids_expanded"]["run_core"] + r"(?![0-9A-Za-z])")
+for rel in ("scripts/wow/formats.json", "scripts/wow/gates.py", "scripts/wow/gates.sh", "scripts/wow/status.mjs",
+            "scripts/wow/permissions-policy.json", "install.sh"):
+    p = os.path.join(root, rel)
+    if not os.path.isfile(p):
+        continue
+    for i, ln in enumerate(open(p, encoding="utf-8", errors="replace"), 1):
+        for m in pat.finditer(ln):
+            print("%s:%d %s" % (rel, i, m.group(0)))
+PY
+RID_HITS="$( python3 "$PY211" "$PKG_DIR" 2>&1 )"
+[ -z "$RID_HITS" ] \
+  && { echo "  ok   no shipped machine file (engine, formats, policy, installer) carries a run-id-shaped token (advisor/F-211)"; PASS=$((PASS+1)); } \
+  || { echo "  FAIL a shipped file names a run id — it resolves to nothing in a consumer (advisor/F-211):"; echo "$RID_HITS" | sed 's/^/       /'; FAIL=$((FAIL+1)); }
 finish

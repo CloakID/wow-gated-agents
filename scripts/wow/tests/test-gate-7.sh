@@ -579,6 +579,22 @@ assert_rejects "VF-U3-07 defined in two report files of one run is refused (prod
 printf '## Findings\n- **VF-AM03-01** (should): PAM-03 discharge of T63 (i)\nCites VF-U3-07 (U3 verify) for context.\n' > "$FIX105/runs/260930-vf-r1/reports/AM-03-verify.md"
 assert_accepts "the amendment verifier allocating in its own segment passes; a CITATION is not a definition (F-105 control)" "$FIX105" \
   gate-7 --run 260930-vf-r1
+# ---- ADV-R16-06 (R16b): one VF-ORCH id allocated by two delegate reports
+FIXD="$(setup_fixture_repo)"
+mkdir -p "$FIXD/runs/260930-vf-r1/orch"
+printf '| id | tag | owner | effect | successor | discharge | ev |\n|---|---|---|---|---|---|---|\n' > "$FIXD/docs/GAPS.md"
+printf '# RUN-REPORT\n' > "$FIXD/runs/260930-vf-r1/RUN-REPORT.md"
+printf '# classify 1\n\n## hand-back\n- verdict: PASS\n- ids: VF-ORCH-01\n- pointers: body\n- parked: none\n\n## findings\n\n- VF-ORCH-01 — a contract deviation, not bookkeeping\n' > "$FIXD/runs/260930-vf-r1/orch/classify-1.md"
+printf '# classify 2\n\n## hand-back\n- verdict: PASS\n- ids: VF-ORCH-01, VF-ORCH-02\n- pointers: body\n- parked: none\n\n| id | state |\n|---|---|\n| VF-ORCH-01 | carried |\n\n## findings\n\n- VF-ORCH-02 — a new finding\n' > "$FIXD/runs/260930-vf-r1/orch/classify-2.md"
+assert_rejects "VF-ORCH-01 allocated by two delegate reports (both list it in ids:) is refused at the escrow (ADV-R16-06)" "$FIXD" \
+  "VF-ORCH-01 is DEFINED in 2 report files (runs/260930-vf-r1/orch/classify-1.md, runs/260930-vf-r1/orch/classify-2.md)" gate-7 --run 260930-vf-r1
+replace_in_file "$FIXD/runs/260930-vf-r1/orch/classify-2.md" "- ids: VF-ORCH-01, VF-ORCH-02" "- ids: VF-ORCH-02"
+assert_accepts "control: the later classifier lists only its own id and carries the earlier one in a table row — one allocator each (ADV-R16-06)" "$FIXD" \
+  gate-7 --run 260930-vf-r1
+printf '# walk 1\n\n## hand-back\n- verdict: PASS\n- ids: none\n- pointers: body\n- parked: none\n\n| id | class |\n|---|---|\n| VF-ORCH-01 | defer |\n| VF-ORCH-02 | defer |\n\nVF-ORCH-01 and VF-ORCH-02 are walked above.\n' > "$FIXD/runs/260930-vf-r1/orch/walk-1.md"
+assert_accepts "control: a walk table and a sentence carrying both ids define nothing (ADV-R16-06)" "$FIXD" \
+  gate-7 --run 260930-vf-r1
+rm -rf "$FIXD"
 # ---- prodsim/F-114 (v0.7.5): stub age is the directory date, not the mtime
 FIX114="$(setup_fixture_repo)"
 mkdir -p "$FIX114/runs/quick/250101-old-stub" "$FIX114/runs/260922-q2-r1"
@@ -614,4 +630,328 @@ printf '## what\nx\n## result\n\n' > "$FIX114/runs/quick/261399-bad-date/NOTE.md
 backdate_file "$FIX114/runs/quick/261399-bad-date/NOTE.md" 60
 assert_rejects "an unparseable directory date falls back to the mtime (ADV-R12-12)" "$FIX114" \
   "261399-bad-date/NOTE.md has an empty result and is 60 days old" gate-7 --run 260922-q2-r1
+
+# ---- v0.7.7 (engine/F-130): the VF double-definition arm reads a line-head id
+# in ANOTHER segment's verify report as a citation (the rule GATE-15 uses)
+FIX130="$(setup_fixture_repo)"
+mkdir -p "$FIX130/runs/261014-p-r1/reports"
+printf '| id | tag | owner | effect | successor | discharge | ev |\n|---|---|---|---|---|---|---|\n' > "$FIX130/docs/GAPS.md"
+printf '# RUN-REPORT\n' > "$FIX130/runs/261014-p-r1/RUN-REPORT.md"
+printf '## Findings\n- VF-U1-01 — the check passes on an empty input\n' > "$FIX130/runs/261014-p-r1/reports/U1-verify.md"
+printf '## Context\n- VF-U1-01 (U1 verifier finding, cited here) bounds what this unit could re-run\n- VF-AM03-01 (the amendment verifier found the same)\n' > "$FIX130/runs/261014-p-r1/reports/U2-verify.md"
+printf '## Findings\n- VF-AM03-01 — the amended check is vacuous\n' > "$FIX130/runs/261014-p-r1/reports/AM-03-verify.md"
+F130_OUT="$( cd "$FIX130" && scripts/wow/gates.sh gate-7 --run 261014-p-r1 2>&1 )"
+case "$F130_OUT" in
+  *"DEFINED in"*) echo "  FAIL a second verifier CITING a finding at a bullet head is read as a second definition (engine/F-130)"; printf '%s\n' "$F130_OUT" | sed 's/^/       /'; FAIL=$((FAIL+1)) ;;
+  *) echo "  ok   a VF id cited at a bullet head in ANOTHER unit's verify report is not a second definition (engine/F-130)"; PASS=$((PASS+1)) ;;
+esac
+printf '## Findings\n- VF-U1-01 — a different finding minted by a second verifier of U1\n' > "$FIX130/runs/261014-p-r1/reports/U1-delta-verify.md"
+assert_rejects "two verify reports of ONE segment defining one VF id are still refused (control, prodsim/F-105 kept under engine/F-130)" "$FIX130" \
+  "VF-U1-01 is DEFINED in 2 report files" gate-7 --run 261014-p-r1
+rm -rf "$FIX130"
+# ---- v0.7.7 (engine/F-142): a run-local CV shorthand resolves to a registry row in the ORCH segment
+FIXO="$(setup_fixture_repo)"
+mkdir -p "$FIXO/runs/261014-o-r1/reports"
+printf '# RUN-REPORT\nno records\n' > "$FIXO/runs/261014-o-r1/RUN-REPORT.md"
+printf 'Carried: CV-07 stays open.\n' > "$FIXO/runs/261014-o-r1/reports/U2-verify.md"
+printf '| id | tag | owner | effect | successor | discharge | ev |\n|---|---|---|---|---|---|---|\n| CV-261014-o-r1-ORCH-07 | env_unverified | PO | advisory | later | replayed | ev:commit{abc1234} |\n' > "$FIXO/docs/GAPS.md"
+assert_accepts "a CV shorthand resolves to its full row in the ORCH segment (engine/F-142)" "$FIXO" gate-7 --run 261014-o-r1
+printf '| id | tag | owner | effect | successor | discharge | ev |\n|---|---|---|---|---|---|---|\n| CV-261014-o-r1-ORCH-08 | env_unverified | PO | advisory | later | replayed | ev:commit{abc1234} |\n' > "$FIXO/docs/GAPS.md"
+assert_rejects "… and another number's ORCH row does not satisfy it (control, engine/F-142)" "$FIXO" \
+  "uses shorthand CV-07" gate-7 --run 261014-o-r1
+rm -rf "$FIXO"
+# =============================================================================
+# v0.7.7 (R15, package B4): the escrow's discharge model, the id tails, the
+# long-CV walk's scope, list-marker cells, and the advisory arms.
+# =============================================================================
+# b4_silent <label> <dir> <substring> <args…> — the gate ACCEPTS and does NOT
+# print the substring (the control side of every "is now reported" assertion).
+b4_silent() {
+  local label="$1"; shift; local dir="$1"; shift; local nope="$1"; shift
+  local out rc
+  out="$( cd "$dir" && "$dir/scripts/wow/gates.sh" "$@" 2>&1 )"; rc=$?
+  if [ "$rc" -eq 0 ] && ! grep -qF -- "$nope" <<<"$out"; then
+    echo "  ok   silent:    $label"; PASS=$((PASS+1))
+  else
+    echo "  FAIL not silent / not accepted: $label"; echo "$out" | sed 's/^/       /'; FAIL=$((FAIL+1))
+  fi
+}
+HDRB='| id | tag | owner | effect | successor | discharge | ev |
+|---|---|---|---|---|---|---|'
+
+# ---- advisor/F-209: a DISCHARGED deferral (row struck, discharge evidence in
+# the ev cell) was refused forever — the only green route was editing the
+# verifier's report.
+FB="$(setup_fixture_repo)"
+mkdir -p "$FB/runs/260816-x-r1/reports" "$FB/docs"
+cat > "$FB/runs/260816-x-r1/reports/U10-verify.md" << 'R'
+Grade: PASS-with-carry-forwards
+
+| task | status | note |
+|---|---|---|
+| 260816-x-r1.T40 | DEFERRED CV-260816-x-r1-U10-10 | manual step owned by the PO |
+
+CV-260816-x-r1-U10-10: the manual step cannot be validated in-run
+  reason: needs the PO
+  successor: PO performs it
+  discharge: PO attests
+R
+printf '%s\n| CV-260816-x-r1-U10-10 | env_unverified | PO | advisory | PO | 260816-x-r1.T40 performed | ev:commit{abc1234} |\n' "$HDRB" > "$FB/docs/GAPS.md"
+assert_accepts "an OPEN row referencing the deferred task escrows it (control, advisor/F-209)" "$FB" gate-7 --run 260816-x-r1
+printf '%s\n| ~~CV-260816-x-r1-U10-10~~ | env_unverified | PO | advisory | PO | 260816-x-r1.T40 performed | ev:commit{abc1234} ev:commit{def5678} |\n' "$HDRB" > "$FB/docs/GAPS.md"
+assert_accepts "a STRUCK row carrying creation + discharge evidence satisfies the DEFERRED cell — report untouched (advisor/F-209)" "$FB" gate-7 --run 260816-x-r1
+printf '%s\n| ~~CV-260816-x-r1-U10-10~~ | env_unverified | PO | advisory | PO | 260816-x-r1.T40 performed | ev:commit{abc1234} |\n' "$HDRB" > "$FB/docs/GAPS.md"
+assert_rejects "a row struck WITHOUT discharge evidence is an unevidenced closure and satisfies nothing (advisor/F-209)" "$FB" \
+  "defers 260816-x-r1.T40 and the only row in docs/GAPS.md that references it is STRUCK without evidence" gate-7 --run 260816-x-r1
+printf '%s\n| ~~CV-260816-x-r1-U10-10~~ | env_unverified | PO | advisory | PO | 260816-x-r1.T40 performed | ev:commit{abc1234} `ev:commit{def5678}` |\n' "$HDRB" > "$FB/docs/GAPS.md"
+assert_rejects "a backticked second citation is a mention, not discharge evidence (advisor/F-209)" "$FB" \
+  "STRUCK without evidence" gate-7 --run 260816-x-r1
+printf '%s\n| ~~CV-260816-x-r1-U10-10~~ | env_unverified | PO | advisory | PO | 260816-x-r1.T40 waived | ev:attest{PO: Q "is T40 still owed?" A "no, retired" @2026-11-20} |\n' "$HDRB" > "$FB/docs/GAPS.md"
+assert_accepts "a struck row carrying a PO ruling in Q/A form satisfies the DEFERRED cell (advisor/F-209, prodsim/F-137)" "$FB" gate-7 --run 260816-x-r1
+printf '%s\n| ~~CV-260816-x-r1-U10-10~~ | env_unverified | PO | advisory | PO | another task performed | ev:commit{abc1234} ev:commit{def5678} |\n' "$HDRB" > "$FB/docs/GAPS.md"
+assert_rejects "an evidenced struck row that does not REFERENCE the task still leaves it demanded (advisor/F-209 control)" "$FB" \
+  "defers 260816-x-r1.T40 and no OPEN row in docs/GAPS.md references it" gate-7 --run 260816-x-r1
+
+# ---- prodsim/F-137 (DESIGN, same discharge model): an audit-trigger hit whose
+# row was struck on a PO overrule (or on the performed audit) was refused.
+mkdir -p "$FB/runs/260904-at-r1"
+printf '## audit triggers\n| AT-2 | 8 | ev:cmd{git log --oneline base..int --grep=repairs => 8 @2026-11-30T10:00:00Z} |\n' > "$FB/runs/260904-at-r1/RUN-REPORT.md"
+printf '%s\n| OBL-T-83 | audit_owed | PO | advisory | audit run | AT-2 hit on 260904-at-r1, audit owed | ev:commit{abc1234} |\n' "$HDRB" > "$FB/docs/GAPS.md"
+assert_accepts "a trigger hit with its OPEN row passes (control, prodsim/F-137)" "$FB" gate-7 --run 260904-at-r1
+printf '%s\n| ~~OBL-T-83~~ | audit_owed | PO | advisory | audit run | AT-2 hit on 260904-at-r1, overruled | ev:attest{PO: Q "audit the AT-2 hit of 260904-at-r1?" A "201 b - no" @2026-11-30} |\n' "$HDRB" > "$FB/docs/GAPS.md"
+assert_accepts "a hit's row struck on a PO overrule cited in Q/A form passes (prodsim/F-137)" "$FB" gate-7 --run 260904-at-r1
+printf '%s\n| ~~OBL-T-83~~ | audit_owed | PO | advisory | audit run | AT-2 hit on 260904-at-r1, audit done | ev:commit{abc1234} ev:file{docs/GAPS.md} |\n' "$HDRB" > "$FB/docs/GAPS.md"
+assert_accepts "a hit's row struck with the audit's discharge evidence passes (prodsim/F-137)" "$FB" gate-7 --run 260904-at-r1
+printf '%s\n| ~~OBL-T-83~~ | audit_owed | PO | advisory | audit run | AT-2 hit on 260904-at-r1, dropped | ev:commit{abc1234} |\n' "$HDRB" > "$FB/docs/GAPS.md"
+assert_rejects "a hit's row struck with NO ruling and no discharge evidence still fails (prodsim/F-137)" "$FB" \
+  "a row naming both exists but is STRUCK without evidence" gate-7 --run 260904-at-r1
+printf '%s\n| ~~OBL-T-83~~ | audit_owed | PO | advisory | audit run | AT-2 hit on 260900-other-r1, overruled | ev:attest{PO: Q "audit it?" A "no" @2026-11-30} |\n' "$HDRB" > "$FB/docs/GAPS.md"
+assert_rejects "a PO overrule about ANOTHER run's hit does not retire this one (prodsim/F-137 control, F-98)" "$FB" \
+  "naming BOTH AT-2 and the run 260904-at-r1" gate-7 --run 260904-at-r1
+
+# ---- prodsim/F-115: two-digit tails truncated three-digit ids; re-verify
+# reports were read by nothing.
+FC="$(setup_fixture_repo)"
+mkdir -p "$FC/runs/260817-id-r1/reports" "$FC/docs"
+printf 'Grade: PASS-with-carry-forwards\n\nCV-260817-id-r1-U4-100: the hundredth limit\n  reason: x\n  successor: y\n  discharge: z\n' > "$FC/runs/260817-id-r1/reports/U4-verify.md"
+printf '%s\n| CV-260817-id-r1-U4-10 | env_unverified | PO | advisory | later | replayed | ev:commit{abc1234} |\n' "$HDRB" > "$FC/docs/GAPS.md"
+assert_rejects "a three-digit CV is demanded under ITS id; the two-digit prefix's row does not satisfy it (prodsim/F-115)" "$FC" \
+  "U4-verify.md records CV-260817-id-r1-U4-100 but" gate-7 --run 260817-id-r1
+printf '%s\n| CV-260817-id-r1-U4-100 | env_unverified | PO | advisory | later | replayed | ev:commit{abc1234} |\n' "$HDRB" > "$FC/docs/GAPS.md"
+assert_accepts "the registered three-digit CV is accepted (prodsim/F-115)" "$FC" gate-7 --run 260817-id-r1
+printf 'Grade: PASS\n\nNo open limits.\n' > "$FC/runs/260817-id-r1/reports/U4-verify.md"
+printf 'Re-verify.\n\nCV-260817-id-r1-U4-07: found on the second pass\n  reason: x\n' > "$FC/runs/260817-id-r1/reports/U4-verify-2.md"
+assert_rejects "a record born in reports/U4-verify-2.md is read (prodsim/F-115)" "$FC" \
+  "U4-verify-2.md records CV-260817-id-r1-U4-07 but" gate-7 --run 260817-id-r1
+mv "$FC/runs/260817-id-r1/reports/U4-verify-2.md" "$FC/runs/260817-id-r1/reports/PAM-01-reverify.md"
+assert_rejects "a record born in reports/PAM-01-reverify.md is read (prodsim/F-115)" "$FC" \
+  "PAM-01-reverify.md records CV-260817-id-r1-U4-07 but" gate-7 --run 260817-id-r1
+mv "$FC/runs/260817-id-r1/reports/PAM-01-reverify.md" "$FC/runs/260817-id-r1/reports/U4.md"
+# R15b: this line asserted ACCEPT ("an executor report is still not an escrow source") —
+# the expectation ADV-R15a-02 finds wrong: handback.allocator_scope lets an executor
+# allocate a CV, so its report is an escrow source like every report GATE-15 grades.
+assert_rejects "an executor report (reports/U4.md) IS an escrow source — expectation reversed (ADV-R15a-02; was a prodsim/F-115 control)" "$FC" \
+  "reports/U4.md records CV-260817-id-r1-U4-07 but" gate-7 --run 260817-id-r1
+printf 'The verifier may allocate CV-260817-id-r1-U4-07 later.\n' > "$FC/runs/260817-id-r1/reports/U4.md"
+assert_accepts "…and the same id only mentioned there owes nothing (ADV-R15a-02 control)" "$FC" gate-7 --run 260817-id-r1
+# the same boundary class at GATE-15 (hand-back id families) and GATE-9
+# (amendment records) — fixed in formats.json ids.*, asserted here.
+mkdir -p "$FC/runs/260818-hb-r1/reports"
+printf '# RUN-REPORT\n' > "$FC/runs/260818-hb-r1/RUN-REPORT.md"
+cat > "$FC/runs/260818-hb-r1/reports/AM-100-verify.md" << 'R'
+# AM-100 delta verify
+
+## hand-back
+- verdict: PASS-with-carry-forwards
+- ids: VF-AM100-01, CV-260818-hb-r1-U4-100
+- pointers: reports/AM-100-verify.md#findings
+- parked: none
+
+## findings
+- VF-AM100-01 — the amended row lost its proof
+- CV-260818-hb-r1-U4-100 — cannot validate the hundredth limit
+R
+assert_accepts "GATE-15 admits three-digit ids on a hand-back ids: line (prodsim/F-115)" "$FC" \
+  gate-15 --paths runs/260818-hb-r1/reports/AM-100-verify.md
+replace_in_file "$FC/runs/260818-hb-r1/reports/AM-100-verify.md" "- ids: VF-AM100-01, CV-260818-hb-r1-U4-100" "- ids: VF-AM100-1, CV-260818-hb-r1-U4-100"
+assert_rejects "GATE-15 still refuses a ONE-digit tail — two digits stay the minimum (prodsim/F-115 control)" "$FC" \
+  "match no id family: VF-AM100-1" gate-15 --paths runs/260818-hb-r1/reports/AM-100-verify.md
+mkdir -p "$FC/docs/spec"
+printf '# SPEC am\nstatus: SIGNED\nsigned: G1 2026-09-20 ev:jira{WOW-5}\n\nbody v1\n\nAM-99 — 2026-09-21 — PO — the ninety-ninth\n' > "$FC/docs/spec/SPEC-am-v1.md"
+( cd "$FC" && git add -A && git commit -qm "sign am spec [WOW:publish]" --no-verify )
+printf '\nmore silent words\n' >> "$FC/docs/spec/SPEC-am-v1.md"
+( cd "$FC" && git add -A && git commit -qm "drift [WOW:publish]" --no-verify )
+assert_rejects "GATE-9: a post-signature change with no new amendment is refused (prodsim/F-115 control)" "$FC" \
+  "did not grow" gate-9 --paths docs/spec/SPEC-am-v1.md
+printf '\nAM-100 — 2026-11-29 — PO — the hundredth amendment\n' >> "$FC/docs/spec/SPEC-am-v1.md"
+assert_accepts "GATE-9 counts the record line AM-100 (prodsim/F-115)" "$FC" gate-9 --paths docs/spec/SPEC-am-v1.md
+
+# ---- prodsim/F-118: other runs' ids and own-run ids named only in a sentence
+# were demanded of this run.
+FD="$(setup_fixture_repo)"
+mkdir -p "$FD/runs/261123-audit-r1/reports" "$FD/docs"
+printf '%s\n' "$HDRB" > "$FD/docs/GAPS.md"
+cat > "$FD/runs/261123-audit-r1/reports/U3-verify.md" << 'R'
+Grade: PASS
+
+Checked the archived record CV-261006-demo-r3-U4-50 against its discharge line.
+None. No VF-AM05-07 or CV-261123-audit-r1-AM05-02 is allocated (also `CV-261123-audit-r1-AM05-02`).
+CV-261123-audit-r1-U9-07 total 0
+R
+assert_accepts "a foreign run's id, a 'not allocated' sentence and a census line owe no registry row (prodsim/F-118)" "$FD" gate-7 --run 261123-audit-r1
+assert_output "own-run ids that are only mentioned are listed once (prodsim/F-118)" "$FD" \
+  "2 own-run CV id(s) mentioned, never recorded" gate-7 --run 261123-audit-r1
+assert_output "foreign ids are counted as mentions (prodsim/F-118)" "$FD" \
+  "1 CV id(s) of OTHER runs quoted" gate-7 --run 261123-audit-r1
+printf '\nCV-261123-audit-r1-AM05-02: a real limit after all\n  reason: x\n' >> "$FD/runs/261123-audit-r1/reports/U3-verify.md"
+assert_rejects "the same id RECORDED as a block is demanded (prodsim/F-118 control)" "$FD" \
+  "U3-verify.md records CV-261123-audit-r1-AM05-02 but" gate-7 --run 261123-audit-r1
+printf '| CV-261123-audit-r1-AM05-02 | env_unverified | PO | advisory | later | replayed | ev:commit{abc1234} |\n' >> "$FD/docs/GAPS.md"
+assert_accepts "…and its row escrows it (prodsim/F-118 control)" "$FD" gate-7 --run 261123-audit-r1
+printf '\n## hand-back\n- ids: CV-261123-audit-r1-U9-07\n' >> "$FD/runs/261123-audit-r1/reports/U3-verify.md"
+assert_rejects "an id on a hand-back ids: line is a record, not a mention (prodsim/F-118 control)" "$FD" \
+  "records CV-261123-audit-r1-U9-07 but" gate-7 --run 261123-audit-r1
+replace_in_file "$FD/runs/261123-audit-r1/reports/U3-verify.md" "- ids: CV-261123-audit-r1-U9-07" "| carried | CV-261123-audit-r1-U9-07 | next run |"
+assert_rejects "an id in a table row is a record, not a mention (prodsim/F-118 control)" "$FD" \
+  "records CV-261123-audit-r1-U9-07 but" gate-7 --run 261123-audit-r1
+replace_in_file "$FD/runs/261123-audit-r1/reports/U3-verify.md" "| carried | CV-261123-audit-r1-U9-07 | next run |" "| carried | CV-261006-demo-r3-U9-07 | another run |"
+assert_accepts "a FOREIGN id in a table row is still not this run's debt (prodsim/F-118)" "$FD" gate-7 --run 261123-audit-r1
+
+# ---- prodsim/F-116: a bulleted / decorated first cell hid the deferral.
+FE="$(setup_fixture_repo)"
+mkdir -p "$FE/runs/260816-x-r1" "$FE/docs"
+printf '%s\n' "$HDRB" > "$FE/docs/GAPS.md"
+printf '# RUN-REPORT\n\n- 260816-x-r1.T18 | DEFERRED | see successor\n' > "$FE/runs/260816-x-r1/RUN-REPORT.md"
+assert_rejects "a bulleted '- <task> | DEFERRED | …' line is demanded under the task id (prodsim/F-116)" "$FE" \
+  "defers 260816-x-r1.T18 and no OPEN row" gate-7 --run 260816-x-r1
+printf '# RUN-REPORT\n\n| **260816-x-r1.T19** | DEFERRED | x |\n| 1. 260816-x-r1.T20 | DEFERRED | x |\n' > "$FE/runs/260816-x-r1/RUN-REPORT.md"
+assert_rejects "a bold first cell is read as its id (prodsim/F-116)" "$FE" "defers 260816-x-r1.T19 and" gate-7 --run 260816-x-r1
+assert_rejects "a numbered first cell is read as its id (prodsim/F-116)" "$FE" "defers 260816-x-r1.T20 and" gate-7 --run 260816-x-r1
+printf '| OBL-T-60 | impl_gap | run | advisory | r2 | 260816-x-r1.T19 and 260816-x-r1.T20 done in r2 | ev:commit{abc1234} |\n' >> "$FE/docs/GAPS.md"
+assert_accepts "an OPEN row referencing the decorated tasks escrows them (prodsim/F-116 control)" "$FE" gate-7 --run 260816-x-r1
+printf '# RUN-REPORT\n\n32:| REQ-PROBE | DEFERRED | later |\n' > "$FE/runs/260816-x-r1/RUN-REPORT.md"
+assert_accepts "a grep-prefixed row is still skipped by shape (F-87b control, prodsim/F-116)" "$FE" gate-7 --run 260816-x-r1
+
+# ---- engine/F-120 (DESIGN): CV-<run>-ORCH-<nn>, the ORCH's allocator segment.
+printf '# RUN-REPORT\n\n## new-gaps\nCV-260816-x-r1-ORCH-01: U3 was cascade-blocked; its replay validation was given up\n  reason: cascade\n' > "$FE/runs/260816-x-r1/RUN-REPORT.md"
+assert_rejects "an ORCH-segment CV is an id the escrow sees (engine/F-120)" "$FE" \
+  "records CV-260816-x-r1-ORCH-01 but" gate-7 --run 260816-x-r1
+printf 'Carried: CV-01 stays open.\n' >> "$FE/runs/260816-x-r1/RUN-REPORT.md"
+printf '| CV-260816-x-r1-ORCH-01 | env_unverified | ORCH | advisory | r2 | replay | ev:commit{abc1234} |\n' >> "$FE/docs/GAPS.md"
+assert_accepts "its row escrows it, and the shorthand CV-01 resolves to the ORCH-segment row (engine/F-120)" "$FE" gate-7 --run 260816-x-r1
+printf '# RUN-REPORT\n\nCarried: CV-01 stays open.\n' > "$FE/runs/260816-x-r1/RUN-REPORT.md"
+printf '%s\n| CV-260816-x-r1-BOGUS-01 | env_unverified | ORCH | advisory | r2 | replay | ev:commit{abc1234} |\n' "$HDRB" > "$FE/docs/GAPS.md"
+assert_rejects "a row in an unknown segment does not satisfy the shorthand (engine/F-120 control)" "$FE" \
+  "uses shorthand CV-01 but" gate-7 --run 260816-x-r1
+
+# ---- prodsim/F-120 (gate-7 arm), advisor/F-208, prodsim/F-123: advisory
+# lines at --p5 — reported, never blocking. $FIXP holds an archived named run
+# whose registry cites runs/260921-pub-r1/RUN-REPORT.md:2 (un-repointed).
+assert_output "a registry citation resolving only through the archive rewrite is reported at --p5 (prodsim/F-120)" "$FIXP" \
+  "docs/GAPS.md holds 1 citation(s) that resolve only at their archive/resolved rewrite" gate-7 --p5 --run 260921-pub-r1
+replace_in_file "$FIXP/docs/GAPS.md" "ev:file{runs/260921-pub-r1/RUN-REPORT.md:2}" "ev:file{runs/archive/260921-pub-r1/RUN-REPORT.md:2}"
+b4_silent "after the re-point the advisory is gone (prodsim/F-120 control)" "$FIXP" \
+  "resolve only at their archive" gate-7 --p5 --run 260921-pub-r1
+printf '\n| task | status | note |\n|---|---|---|\n| 260921-pub-r1.T40 | OPEN | MANUAL owner=PO: rotate the key |\n' >> "$FIXP/runs/archive/260921-pub-r1/RUN-REPORT.md"
+assert_output "an OPEN task row with no registry row is reported at --p5 (advisor/F-208)" "$FIXP" \
+  "leaves 1 task row(s) OPEN with no registry row referencing them: 260921-pub-r1.T40" gate-7 --p5 --run 260921-pub-r1
+assert_accepts "…and it does not block the publish — advisory form (advisor/F-208)" "$FIXP" gate-7 --p5 --run 260921-pub-r1
+printf '| OBL-T-91 | manual_owed | PO | advisory | PO | 260921-pub-r1.T40 key rotation owed | ev:jira{WOW-9} |\n' >> "$FIXP/docs/GAPS.md"
+b4_silent "an OPEN row referencing the task silences it (advisor/F-208 control)" "$FIXP" \
+  "task row(s) OPEN with no registry row" gate-7 --p5 --run 260921-pub-r1
+printf '# HANDOFF\n\n## active-constraints\n- [ ] keep the flag off until G4\n' > "$FIXP/runs/archive/260921-pub-r1/HANDOFF.md"
+b4_silent "an open checkbox naming no tracker key is not a prose-queued op (prodsim/F-123 control)" "$FIXP" \
+  "name a tracker key outside jira-queue.md" gate-7 --p5 --run 260921-pub-r1
+printf -- '- [ ] transition ABC-1 to Done (queued, MCP down)\n- [ ] re-check AT-2 after the merge\n' >> "$FIXP/runs/archive/260921-pub-r1/HANDOFF.md"
+assert_output "a tracker op queued as a HANDOFF checkbox is reported at --p5 (prodsim/F-123)" "$FIXP" \
+  "1 open checkbox item(s) name a tracker key outside jira-queue.md" gate-7 --p5 --run 260921-pub-r1
+assert_accepts "…and it does not block the publish — advisory form (prodsim/F-123)" "$FIXP" gate-7 --p5 --run 260921-pub-r1
+replace_in_file "$FIXP/runs/archive/260921-pub-r1/HANDOFF.md" "- [ ] transition ABC-1" "- [x] transition ABC-1"
+b4_silent "ticked, it is silent (prodsim/F-123 control)" "$FIXP" \
+  "name a tracker key outside jira-queue.md" gate-7 --p5 --run 260921-pub-r1
+
+# ==== R15b remediation (REVIEW-v077-adversarial-ADV-R15a) ====================
+FR="$(setup_fixture_repo)"
+RR=261120-pay-r1
+mkdir -p "$FR/runs/$RR/reports" "$FR/runs/$RR/orch" "$FR/docs"
+CVROW='| CV-261120-pay-r1-U1-01 | env_unverified | PO | advisory | r2 | replay | ev:commit{abc1234} |'
+printf '%s\n%s\n' "$HDRB" "$CVROW" > "$FR/docs/GAPS.md"
+printf '# RUN-REPORT\n' > "$FR/runs/$RR/RUN-REPORT.md"
+r15_verify() {
+  printf 'Grade: PASS-with-carry-forwards\n\nCV-261120-pay-r1-U1-01: prod not reachable\n  successor: r2\n  discharge: replay\n' > "$FR/runs/$RR/reports/U1-verify.md"
+}
+r15_verify
+assert_accepts "the realistic run is green: one CV record, one OPEN row (R15b baseline control)" "$FR" gate-7 --run $RR
+
+# ---- ADV-R15a-01: a record written as a BLOCK under another run's id was a 'mention'
+printf '\nCV-261120-pay-r2-U1-02: a real limit, run id mistyped\n  successor: r2\n  discharge: replay\n' >> "$FR/runs/$RR/reports/U1-verify.md"
+assert_rejects "a FORMATS §5 block under ANOTHER run's id in this run's report is refused, not exempted (ADV-R15a-01)" "$FR" \
+  "U1-verify.md records CV-261120-pay-r2-U1-02 as a FORMATS §5 block under another run's id" gate-7 --run $RR
+r15_verify
+printf '\nChecked the archived record CV-261120-pay-r2-U1-02 against its discharge line.\n- CV-261120-pay-r2-U1-03: quoted on one line, no fields\n\n```\nCV-261120-pay-r2-U1-04: the archived block, quoted in a fence\n  successor: r3\n```\n' >> "$FR/runs/$RR/reports/U1-verify.md"
+assert_accepts "a foreign id in a sentence, on a one-line bullet, or as a FENCED block stays a mention (ADV-R15a-01 control, prodsim/F-118)" "$FR" gate-7 --run $RR
+assert_output "…and the mentions are still counted (ADV-R15a-01 control)" "$FR" \
+  "3 CV id(s) of OTHER runs quoted" gate-7 --run $RR
+r15_verify
+printf '\n## hand-back\n- ids: CV-261120-pay-r1-U1-01, CV-261120-pay-r10-U1-05\n' >> "$FR/runs/$RR/reports/U1-verify.md"
+assert_rejects "a hand-back ids: line naming another run's id claims an allocation here and is refused — r1 is not r10 (ADV-R15a-01)" "$FR" \
+  "U1-verify.md records CV-261120-pay-r10-U1-05 on its hand-back \`ids:\` line under another run's id" gate-7 --run $RR
+r15_verify
+
+# ---- ADV-R15a-02: a CV born outside RUN-REPORT / *verify*.md reached no escrow
+printf '# review\n\n## hand-back\n- verdict: PASS-with-carry-forwards (CV-261120-pay-r1-ORCH-01)\n- ids: none\n- pointers: orch/review-1.md\n- parked: none\n\n## carry-forwards\nCV-261120-pay-r1-ORCH-01: the reconciliation could not be validated against Jira (MCP down)\n  successor: next gate\n  discharge: re-run the diff\n' > "$FR/runs/$RR/orch/review-1.md"
+assert_rejects "a CV recorded in an orch/ delegate report is read by the escrow (ADV-R15a-02)" "$FR" \
+  "orch/review-1.md records CV-261120-pay-r1-ORCH-01 but" gate-7 --run $RR
+printf '| CV-261120-pay-r1-ORCH-01 | env_unverified | ORCH | advisory | next gate | re-run the diff | ev:commit{abc1234} |\n' >> "$FR/docs/GAPS.md"
+assert_accepts "…and its registry row escrows it (ADV-R15a-02 control)" "$FR" gate-7 --run $RR
+rm -f "$FR/runs/$RR/orch/review-1.md"
+printf '# delta check\n\nCV-261120-pay-r1-U1-02: the delta could not be replayed\n  successor: r2\n' > "$FR/runs/$RR/reports/U1-delta-check.md"
+assert_rejects "a CV recorded in reports/U<n>-<word>.md (GATE-15's 'other' role) is read by the escrow (ADV-R15a-02)" "$FR" \
+  "reports/U1-delta-check.md records CV-261120-pay-r1-U1-02 but" gate-7 --run $RR
+rm -f "$FR/runs/$RR/reports/U1-delta-check.md"
+printf '# U1\n\nCV-261120-pay-r1-U1-03: the executor could not reach staging\n  successor: r2\n' > "$FR/runs/$RR/reports/U1.md"
+assert_rejects "a CV recorded in the executor's own report is read by the escrow (ADV-R15a-02 class)" "$FR" \
+  "reports/U1.md records CV-261120-pay-r1-U1-03 but" gate-7 --run $RR
+printf '# U1\n\nNo CV-261120-pay-r1-U1-03 was allocated; the verifier owns CV-261120-pay-r1-U1-01.\n' > "$FR/runs/$RR/reports/U1.md"
+assert_accepts "ids only MENTIONED in the newly read files still owe nothing (ADV-R15a-02 control)" "$FR" gate-7 --run $RR
+printf '# ORCH notes\n\nCV-261120-pay-r1-ORCH-09: a draft the ORCH never allocated\n  successor: none\n' > "$FR/runs/$RR/orch/notes.md"
+assert_accepts "an ORCH record without a hand-back is not a report GATE-15 grades and is not read (ADV-R15a-02 scope control)" "$FR" gate-7 --run $RR
+rm -f "$FR/runs/$RR/orch/notes.md" "$FR/runs/$RR/reports/U1.md"
+
+# ---- ADV-R15a-04: 'struck AND evidenced' — the CV arm took any struck row; one
+# citation pasted twice counted as creation + discharge
+printf '%s\n| ~~CV-261120-pay-r1-U1-01~~ | env_unverified | PO | advisory | r2 | replay | ev:commit{abc1234} |\n' "$HDRB" > "$FR/docs/GAPS.md"
+assert_rejects "a CV whose only registry row is STRUCK with no discharge evidence is demanded (ADV-R15a-04)" "$FR" \
+  "records CV-261120-pay-r1-U1-01 and its only row in docs/GAPS.md is STRUCK without evidence" gate-7 --run $RR
+printf '%s\n| ~~CV-261120-pay-r1-U1-01~~ | env_unverified | PO | advisory | r2 | replay | ev:commit{abc1234} ev:commit{abc1234} |\n' "$HDRB" > "$FR/docs/GAPS.md"
+assert_rejects "one citation pasted twice is ONE citation, not creation + discharge (ADV-R15a-04)" "$FR" \
+  "STRUCK without evidence" gate-7 --run $RR
+printf '%s\n| ~~CV-261120-pay-r1-U1-01~~ | env_unverified | PO | advisory | r2 | replay | ev:commit{abc1234} ev:commit{ abc1234 } |\n' "$HDRB" > "$FR/docs/GAPS.md"
+assert_rejects "one citation re-spaced inside its braces is still ONE citation (ADV-R16-09)" "$FR" \
+  "STRUCK without evidence" gate-7 --run $RR
+printf '%s\n| ~~CV-261120-pay-r1-U1-01~~ | env_unverified | PO | advisory | r2 | replay | ev:commit{abc1234} ev:nonsense{} |\n' "$HDRB" > "$FR/docs/GAPS.md"
+assert_rejects "a second 'citation' of no registered type is not discharge evidence (ADV-R15a-04)" "$FR" \
+  "STRUCK without evidence" gate-7 --run $RR
+printf '%s\n| ~~CV-261120-pay-r1-U1-01~~ | env_unverified | PO | advisory | r2 | replay | ev:commit{abc1234} ev:commit{def5678} |\n' "$HDRB" > "$FR/docs/GAPS.md"
+assert_accepts "a struck CV row with two DISTINCT citations satisfies the escrow (ADV-R15a-04 control)" "$FR" gate-7 --run $RR
+printf '\nCarried: CV-01 stays open.\n' >> "$FR/runs/$RR/RUN-REPORT.md"
+printf '%s\n| ~~CV-261120-pay-r1-U1-01~~ | env_unverified | PO | advisory | r2 | replay | ev:commit{abc1234} |\n' "$HDRB" > "$FR/docs/GAPS.md"
+assert_rejects "the shorthand arm does not take an unevidenced struck row either (ADV-R15a-04 class)" "$FR" \
+  "uses shorthand CV-01 but" gate-7 --run $RR
+printf '# RUN-REPORT\n' > "$FR/runs/$RR/RUN-REPORT.md"
+
+# ---- ADV-R15a-05: registry rows were bound to their subject by raw substring
+printf '%s\n%s\n| OBL-PAY-02 | audit_owed | PO | advisory | audit run | AT-2 hit on 261120-pay-r10 audit owed | ev:commit{abc1234} |\n' "$HDRB" "$CVROW" > "$FR/docs/GAPS.md"
+printf '# RUN-REPORT\n\n## audit triggers\n| AT-2 | 6 | ev:cmd{git log --oneline base..int --grep=repairs => 6 @2026-11-30T10:00:00Z} |\n' > "$FR/runs/$RR/RUN-REPORT.md"
+assert_rejects "an AT hit on -r1 is not recorded by a row about -r10 (ADV-R15a-05)" "$FR" \
+  "naming BOTH AT-2 and the run 261120-pay-r1" gate-7 --run $RR
+replace_in_file "$FR/docs/GAPS.md" "AT-2 hit on 261120-pay-r10 audit owed" "AT-2 hit on 261120-pay-r1, audit owed (runs/261120-pay-r1/RUN-REPORT.md)"
+assert_accepts "the row naming this run whole — bare or inside a path — records the hit (ADV-R15a-05 control)" "$FR" gate-7 --run $RR
+printf '# RUN-REPORT\n\n| task | status | note |\n|---|---|---|\n| 261120-pay-r1.T02 | DEFERRED | later |\n' > "$FR/runs/$RR/RUN-REPORT.md"
+printf '%s\n%s\n| ~~OBL-PAY-03~~ | impl_gap | run | advisory | r2 | 261120-pay-r1.T02b done in r2 | ev:commit{abc1234} ev:commit{def5678} |\n' "$HDRB" "$CVROW" > "$FR/docs/GAPS.md"
+assert_rejects "a deferral of .T02 is not discharged by a row about the sibling task .T02b (ADV-R15a-05)" "$FR" \
+  "defers 261120-pay-r1.T02 and no OPEN row" gate-7 --run $RR
+replace_in_file "$FR/docs/GAPS.md" "261120-pay-r1.T02b done" "261120-pay-r1.T02, done"
+assert_accepts "the row naming the task id whole discharges it (ADV-R15a-05 control)" "$FR" gate-7 --run $RR
+rm -rf "$FR"
 finish

@@ -235,4 +235,83 @@ open(p, 'w').write(s); json.load(open(p))
 PY
 assert_rejects "agent_writable_paths covering scripts/wow/** is self-licensing — parity fails naming the key (platform/F-92)" "$FIX83" \
   "plan_schema.agent_writable_paths contains 'scripts/wow/*'" parity
+# ---- engine/F-135 + F-134 (v0.7.7): documented, seeded and READ config keys agree
+# Package-internal consistency (the drift is authored in the package): every
+# wow.config.json key an engine reads has a GATES-SPEC `## Config keys` row,
+# and every documented key is either seeded by install.sh or named in the
+# seed's $optional_keys comment. The checker is run on the real package and on
+# two deliberately broken copies.
+CK="$(mktemp)"; CKDIR="$(mktemp -d)"
+cat > "$CK" <<'PY'
+import json, os, re, sys
+spec, gates, status, formats, install = sys.argv[1:6]
+txt = open(spec, encoding="utf-8").read()
+m = re.search(r"^## Config keys[^\n]*\n(.*?)(?=^## |\Z)", txt, re.S | re.M)
+if not m:
+    print("no `## Config keys` section in %s" % spec); raise SystemExit(1)
+rows = {}
+for ln in m.group(1).split("\n"):
+    if not ln.startswith("|") or re.match(r"^\|[\s:|-]+\|\s*$", ln):
+        continue
+    cells = [c.strip() for c in ln.strip().strip("|").split("|")]
+    for k in re.findall(r"`([a-z_.]+)`", cells[0]):
+        rows[k] = cells
+rows.pop("key", None)
+F = json.load(open(formats, encoding="utf-8"))
+g = open(gates, encoding="utf-8").read()
+read_by = {}
+for k in re.findall(r'(?:cfg\(\)|\b\w*cfg|\bc)\.get\("([a-z_]+)"\)', g):
+    read_by.setdefault(k, "gates.py")
+for k in re.findall(r'cfg\(\)\.get\("jira"\) or \{\}\)\.get\("([a-z_]+)"\)', g):
+    read_by.setdefault("jira." + k, "gates.py")
+read_by.setdefault(F["legacy_freeze"]["config_key"], "gates.py")
+if os.path.isfile(status):
+    for k in re.findall(r"\bCFG\.([a-z_]+)", open(status, encoding="utf-8").read()):
+        read_by.setdefault(k, "status.mjs")
+read_by.pop("jira", None)
+bad = []
+for k, who in sorted(read_by.items()):
+    if k not in rows:
+        bad.append("config key read by %s has no GATES-SPEC row: %s" % (who, k))
+if os.path.isfile(install):
+    ins = open(install, encoding="utf-8").read()
+    tm = re.search(r"<<CFG\n(.*?)\nCFG\n", ins, re.S)
+    template = tm.group(1) if tm else ""
+    om = re.search(r'"\\?\$optional_keys"\s*:\s*"([^"]*)"', template)
+    optional = set(re.findall(r"[a-z_.]+", om.group(1).split("—")[0])) if om else set()
+    for k in sorted(rows):
+        seeded = ('"%s"' % k.split(".")[-1]) in template.replace('"\\$optional_keys"', "")
+        if not seeded and k not in optional:
+            bad.append("documented config key is neither seeded by install.sh nor named in "
+                       "its $optional_keys: %s" % k)
+print("\n".join(bad))
+raise SystemExit(1 if bad else 0)
+PY
+SPEC135="$PKG_DIR/GATES-SPEC.md"; [ -f "$SPEC135" ] || SPEC135="$WOW_DIR/GATES-SPEC.md"
+ck135() { python3 "$CK" "$1" "$WOW_DIR/gates.py" "$WOW_DIR/status.mjs" "$WOW_DIR/formats.json" "$2" 2>&1; }
+OUT135="$(ck135 "$SPEC135" "$PKG_DIR/install.sh")"
+if [ $? -eq 0 ]; then echo "  ok   every config key an engine reads is documented, and every documented key is seeded or listed optional (engine/F-135, F-134)"; PASS=$((PASS+1))
+else echo "  FAIL config-key parity (engine/F-135):"; echo "$OUT135" | sed 's/^/       /'; FAIL=$((FAIL+1)); fi
+grep -v '^| `orch_classification`' "$SPEC135" > "$CKDIR/GATES-SPEC.md"
+OUT135="$(ck135 "$CKDIR/GATES-SPEC.md" "$PKG_DIR/install.sh")"
+case "$OUT135" in
+  *"config key read by status.mjs has no GATES-SPEC row: orch_classification"*) echo "  ok   REJECTED: a key an engine reads with no GATES-SPEC row is named (engine/F-135)"; PASS=$((PASS+1)) ;;
+  *) echo "  FAIL an undocumented read key was not named (engine/F-135)"; echo "$OUT135" | sed 's/^/       /'; FAIL=$((FAIL+1)) ;;
+esac
+if [ -f "$PKG_DIR/install.sh" ]; then
+  python3 - "$PKG_DIR/install.sh" "$CKDIR/install.sh" <<'PY'
+import sys
+s = open(sys.argv[1], encoding="utf-8").read()
+assert "status_extensions, run_staged_scope_extra, " in s
+open(sys.argv[2], "w", encoding="utf-8").write(s.replace("status_extensions, run_staged_scope_extra, ", "status_extensions, ", 1))
+PY
+  OUT135="$(ck135 "$SPEC135" "$CKDIR/install.sh")"
+  case "$OUT135" in
+    *"neither seeded by install.sh nor named in its \$optional_keys: run_staged_scope_extra"*) echo "  ok   REJECTED: a documented key missing from the seed's \$optional_keys is named (engine/F-134)"; PASS=$((PASS+1)) ;;
+    *) echo "  FAIL a key missing from \$optional_keys was not named (engine/F-134)"; echo "$OUT135" | sed 's/^/       /'; FAIL=$((FAIL+1)) ;;
+  esac
+else
+  skip "install.sh absent (installed target) — the seed side of config-key parity is a package-repo check (engine/F-134)"
+fi
+rm -rf "$CK" "$CKDIR"
 finish

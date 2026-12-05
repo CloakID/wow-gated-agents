@@ -105,6 +105,14 @@ rm -f "$MSGF"
 # ---- F-07 (v0.6.3): mentions are not claims, for trailers too ---------------
 printf 'Drop lane addendum [WOW:publish]\n\nDocuments what `[WOW:migrate]` and `[Q:...]` used to mean.\n' > "$FIX/msg-mention"
 assert_accepts "backticked trailer mentions in the body do not count (F-07)" "$FIX" gate-1 msg-mention
+# ---- platform/F-109 (v0.7.7): double-backtick spans and ~~~ fences are mentions
+printf 'Lane note [WOW:publish]\n\nThe form ``[Q:runs/quick/261010-real]`` is a mention.\n' > "$FIX/msg-dbl"
+assert_accepts "a double-backticked trailer mention in the body does not count (platform/F-109)" "$FIX" gate-1 msg-dbl
+printf 'Lane note [WOW:publish]\n\nExample:\n\n~~~\nfix it [D:some-bug]\n~~~\n' > "$FIX/msg-tilde"
+assert_accepts "a ~~~-fenced trailer example in the body does not count (platform/F-109)" "$FIX" gate-1 msg-tilde
+printf 'Lane note [WOW:publish]\n\nAn unpaired `` run, then a bare [D:some-bug] trailer.\n' > "$FIX/msg-dbl-bare"
+assert_rejects "control: a bare second trailer after an unpaired double backtick still counts (platform/F-109)" "$FIX" \
+  "expected exactly one" gate-1 msg-dbl-bare
 printf 'Explain [WOW:publish]\n\n```\n[WOW:migrate]\n```\n' > "$FIX/msg-fenced"
 assert_accepts "fenced trailer does not count (F-07)" "$FIX" gate-1 msg-fenced
 printf 'Both bare [WOW:publish]\n\nAnd also bare [D:some-bug] in prose.\n' > "$FIX/msg-twobare"

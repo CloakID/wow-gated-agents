@@ -1,0 +1,118 @@
+"""ADV-R21 model + in-process driver of the REAL loop (git/read monkeypatched)."""
+import importlib.util, itertools, os, random, sys
+HERE = "<here>"
+LONG = {"F": "blocks-new-feature-work", "I": "blocks-install", "A": "advisory"}
+BLK = ("F", "I")
+PAIRS = [("F", "A"), ("F", "I"), ("I", "A"), ("I", "F")]
+NOTESETS = [frozenset(p for b, p in enumerate(PAIRS) if m >> b & 1) for m in range(16)]
+HDR = "| id | tag | owner | effect | successor | discharge | ev |\n|---|---|---|---|---|---|---|"
+
+
+def note(a, b):
+    return 'effect: %s→%s 2026-12-01 ev:attest{PO: "ruling" @2026-12-01}' % (LONG[a], LONG[b])
+
+
+def text(v, ns):
+    ev = " ".join(note(a, b) for a, b in sorted(ns))
+    return HDR + "\n| OBL-T-90 | impl_gap | maintainer | %s | audit run | audit lands | ev:commit{abc1234} %s |\n" % (LONG[v], ev)
+
+
+# ---------------- pure model (exact port of the loop) ----------------
+def step_cand(kept, prev, cur, fix=False):
+    (o, on), (e, en) = prev, cur
+    kept = list(kept)
+    if o == e:
+        return tuple(kept)
+    same = [i for i, r in enumerate(kept) if r[0] == e]
+    undo = next((i for i in same if (kept[i][0], kept[i][1]) not in on), None)
+    if undo is not None:
+        if fix:
+            return tuple(kept[undo][2])
+        del kept[undo:]
+        return tuple(kept)
+    snap = tuple(kept)
+    for i in reversed(same):
+        del kept[i]
+    if o in BLK:
+        kept.append((o, e, snap) if fix else (o, e))
+    return tuple(kept)
+
+
+def step_head(kept, prev, cur):
+    (o, on), (e, en) = prev, cur
+    kept = list(kept)
+    if o == e:
+        return tuple(kept)
+    back = next((i for i, r in enumerate(kept) if r[0] == e), None)
+    if back is not None:
+        del kept[back:]
+    elif o in BLK:
+        kept.append((o, e))
+    return tuple(kept)
+
+
+def owed(kept, cur):
+    return next(((r[0], r[1]) for r in kept if (r[0], r[1]) not in cur[1]), None)
+
+
+def walk(path, stepf, **kw):
+    kept = ()
+    for a, b in zip(path, path[1:]):
+        kept = stepf(kept, a, b, **kw)
+    return owed(kept, path[-1]), kept
+
+
+# ---------------- the real loop, in process ----------------
+def load(pyfile, name):
+    spec = importlib.util.spec_from_file_location(name, pyfile)
+    g = importlib.util.module_from_spec(spec)
+    cwd = os.getcwd(); os.chdir(os.path.dirname(pyfile))
+    try:
+        spec.loader.exec_module(g)
+    finally:
+        os.chdir(cwd)
+    return g
+
+
+def real(g, path, last_worktree=False):
+    """Run g._unwitnessed_effect_releases() over an in-memory history: the rule
+    arrives in the root commit (no parent → empty baseline), one registry commit
+    per version (the last one optionally only in the worktree)."""
+    rel = g.F["gap_row"]["file"]
+    txts = [text(v, ns) for v, ns in path]
+    committed = txts[:-1] if last_worktree else txts
+    shas = ["%040x" % (i + 1) for i in range(len(committed))]
+
+    def git(*a, **kw):
+        if a[0] == "show":
+            ref = a[1].split(":")[0]
+            if ref == "HEAD":
+                return committed[-1]
+            return committed[shas.index(ref)] if ref in shas else ""
+        if a[0] == "log" and "-S" in a:
+            return "f" * 40 + "\n"
+        if a[0] == "log":
+            return "\n".join(reversed(shas)) + "\n"
+        if a[0] == "rev-parse" and "--is-shallow-repository" in a:
+            return "false\n"
+        if a[0] == "rev-parse":
+            return ""
+        raise AssertionError(a)
+    og, orr = g.git, g.read
+    g.git, g.read = git, (lambda p: txts[-1])
+    try:
+        out, notes = g._unwitnessed_effect_releases()
+    finally:
+        g.git, g.read = og, orr
+    if not out:
+        return None
+    import re
+    m = re.search(r"effect changed (\S+) → (\S+) since (\S+) without a witness", out[0])
+    r = re.search(r"otherwise restore the cell to (\S+)", out[0])
+    inv = {v: k for k, v in LONG.items()}
+    assert inv[r.group(1)] == inv[m.group(1)]
+    return (inv[m.group(1)], inv[m.group(2)])
+
+
+def fmt(path):
+    return " > ".join("%s{%s}" % (e, ",".join(a + b for a, b in sorted(ns))) for e, ns in path)

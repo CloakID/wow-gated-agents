@@ -1,6 +1,6 @@
 {
   "$comment": "Single machine home for WoW v2 formats. Consumed by gates.sh AND status.mjs. If docs/process/FORMATS.md disagrees with this file, this file wins and the disagreement is a defect. Nothing in gates.py or status.mjs may inline a pattern, a path or a vocabulary word that belongs here.",
-  "version": "0.7.6-draft",
+  "version": "0.7.7-draft",
   "schema_version": "1",
   "$schema_version_comment": "platform/F-76 (v0.7.4): this file is consumed as an API and was versioned as if internal — a key changed type (regex→template) and another was removed between releases, and two consumer checks broke silently, one reporting PASS while grading nothing. schema_version is bumped whenever a key is REMOVED or CHANGES TYPE; a consumer asserts the value it was written against and fails loudly on upgrade. Additive keys and value changes do not bump it. The $removed block below keeps the removal trace.",
   "$removed": {
@@ -14,13 +14,18 @@
     "run": "^{run_core}$",
     "unit": "^U[1-9][0-9]*$",
     "task": "^{run_core}{task_tail}$",
-    "deviation": "^DEV-(U[1-9][0-9]*|ORCH)-[0-9]{2}$",
+    "deviation": "^DEV-(U[1-9][0-9]*|ORCH)-[0-9]{2,}$",
     "$deviation_comment": "prodsim/F-66 (v0.7.3): the ORCH is not a unit and owns decisions no unit can deviate from (branch model, cascade rule, wave boundaries) — a playbook deviation had NO expressible id and was guaranteed to end as prose no gate reads. DEV-ORCH-<nn> is ORCH-allocated (single-threaded per run, so the F-17 allocator argument holds trivially); the PO classifies it at the next gate, mirroring §7's ORCH-authored clause.",
-    "park": "^PARK-U[1-9][0-9]*-[0-9]{2}$",
-    "verifier_finding": "^VF-(?:U[1-9][0-9]*|AM[0-9]{2})-[0-9]{2}$",
+    "park": "^PARK-U[1-9][0-9]*-[0-9]{2,}$",
+    "verifier_finding": "^VF-(?:U[1-9][0-9]*|AM[0-9]{2,}|ORCH)-[0-9]{2,}$",
+    "$verifier_finding_orch_comment": "engine/F-142 (v0.7.7, DESIGN decided by recommendation — PO veto open): FORMATS §7 gives a fresh-context verifier the duty to classify the ORCH's bookkeeping and gave its findings no segment — `VF-ORCH-01` was refused as an id-shaped token of no family. The ORCH segment mirrors DEV-ORCH (v0.7.3) and VF-AM<nn> (v0.7.5): allocated by the classifying delegate in `orch/classify-<n>.md` (handback.delegate_roles), continuing from the highest id in earlier classify files; `CV-<run>-ORCH-<nn>` is NOT a delegate's — the ORCH allocates it (R15b, DOC-R15-03: handback.allocator_scope.$r15b_comment). The grammar only widens.",
     "$verifier_finding_comment": "platform/F-93 + prodsim/F-105 (v0.7.5): the unit segment IS the allocator (F-17) — and a plan amendment's delta verifier (P3 §4) belongs to no unit, so it borrowed one and collided with that unit's own verifier (two VF-U3-07 in one run; six reports partitioning one segment by forward notes). An amendment verifier allocates in the AMENDMENT's segment, VF-AM<nn>-<nn>, unique by construction because amendments are numbered. Its report lives at plan_schema.delta_verifier_paths.",
-    "plan_defect": "^DEF-plan-[0-9]{2}$",
-    "cannot_validate": "^CV-{run_core}-(?:(?:U[1-9][0-9]*|AM[0-9]{2})-)?[0-9]{2}$",
+    "plan_defect": "^DEF-plan-[0-9]{2,}$",
+    "cannot_validate": "^CV-{run_core}-(?:(?:U[1-9][0-9]*|AM[0-9]{2,}|ORCH)-)?[0-9]{2,}$",
+    "$id_tail_comment": "prodsim/F-115 (v0.7.7): every record-id tail was `[0-9]{2}` and most consumers read these keys with the anchors stripped and no boundary — a three-digit id (`CV-…-U4-100`, `PARK-U4-101`, `VF-AM100-01`, `AM-100`) was read as its two-digit prefix: the escrow demanded a registry row under an id that does not exist and was satisfied by the prefix's row, status.mjs counted ten ids as one, GATE-15 refused a three-digit id in a hand-back `ids:` line and GATE-9 could not see amendment 100. No id is parsed positionally (F-55's argument for obligation), so the tail is `{2,}` — two digits stay the alignment minimum, and a greedy `{2,}` cannot truncate at any anchor-stripped call site. Widened: deviation, park, verifier_finding (number and AM segment), plan_defect, cannot_validate (number and AM segment), amendment, amendment_record. NOT widened: cannot_validate_short (its token form is already bounded both sides), assumption (restated in evidence.labels), task_tail (a 100th task is a grammar decision — it is also the [T:] trailer).",
+    "$cannot_validate_orch_comment": "engine/F-120 (v0.7.7, DESIGN — decided by recommendation): `CV-<run-id>-ORCH-<nn>` is the ORCH's allocator segment for coverage it gives up at a cascade (a cascade-blocked unit's verifier never runs, so nobody could allocate the id and the given-up validation dropped out of the escrow). Single-threaded per run like DEV-ORCH. The escrow's shorthand resolver derives the segment alternation from THIS key (gates.py _cv_tail) — it used to restate it inline.",
+    "allocator_segment": "U[1-9][0-9]*|AM[0-9]{2,}|ORCH",
+    "$allocator_segment_comment": "engine/F-130 + engine/F-142 (v0.7.7): the SEGMENT of a segmented id (DEV/PARK/VF/CV) names its allocator (F-17) — a unit, an amendment, or the ORCH side. One home for the alternation the escrow's shorthand resolver restated inline and for handback.allocator_scope.id_segment; ids.deviation/park/verifier_finding/cannot_validate each admit a subset of it.",
     "requirement": "^REQ-[0-9]{3}$",
     "assumption": "^A-[0-9]{2}$",
     "acceptance_criterion": "^AC-[0-9]{1,3}$",
@@ -30,8 +35,8 @@
     "debug_file": "^[a-z0-9][a-z0-9-]*\\.md$",
     "obligation": "^OBL-[A-Z0-9]+-[0-9]{2,}$",
     "$obligation_comment": "F-55 (v0.7.2): the two-digit ceiling expired silently the day a pilot passed OBL-*-99 (they are at 134) — no id is parsed positionally, so the bound bought nothing. {2,} keeps the alignment minimum. The key now HAS a consumer: _gap_rows validates every OBL- row id against it, so the declaration can no longer be wrong and inert at once.",
-    "amendment": "^AM-[0-9]{2}$",
-    "amendment_record": "^\\s*(?:[-*]\\s+|[0-9]+\\.\\s+|#{1,6}\\s+|\\|\\s*)?[*_`]*(AM-[0-9]{2})[*_`]*\\s*(?:[—–-]|\\|)\\s*[*_`]*[0-9]{4}-[0-9]{2}-[0-9]{2}\\b",
+    "amendment": "^AM-[0-9]{2,}$",
+    "amendment_record": "^\\s*(?:[-*]\\s+|[0-9]+\\.\\s+|#{1,6}\\s+|\\|\\s*)?[*_`]*(AM-[0-9]{2,})[*_`]*\\s*(?:[—–-]|\\|)\\s*[*_`]*[0-9]{4}-[0-9]{2}-[0-9]{2}\\b",
     "$amendment_record_comment": "platform/F-103 + prodsim/F-106 (v0.7.5): GATE-9 counted every AM-<nn> TOKEN in the document, unanchored — a plan citing its spec's AM-01..AM-29 had to number its own first amendment AM-30, and the string PAM-01 satisfied the check. The count is of RECORD LINES: a line (optionally a list item, heading or table row) opening with the id and the FORMATS §1 block form `AM-<nn> — <date> — …`. Citations of other documents' amendments neither satisfy nor block the gate; each document numbers its own from AM-01. Decoration, a numbered-list head and the table form `| AM-02 | 2026-09-22 | …` are admitted (ADV-R12-11). Read by gates.py (GATE-9); status.mjs does not count amendments.",
     "cannot_validate_short": "^CV-[0-9]{2}$",
     "cannot_validate_short_token": "(?<![\\w-])CV-[0-9]{2}(?![\\w-]|\u2026|\\.\\.\\.)",
@@ -50,11 +55,12 @@
       "run": "^[0-9]{6}-[a-z0-9][a-z0-9-]{0,47}-r[1-9][0-9]*$",
       "unit": "^U[1-9][0-9]*$",
       "task": "^[0-9]{6}-[a-z0-9][a-z0-9-]{0,47}-r[1-9][0-9]*\\.T[0-9]{2}[a-z]?$",
-      "deviation": "^DEV-(U[1-9][0-9]*|ORCH)-[0-9]{2}$",
-      "park": "^PARK-U[1-9][0-9]*-[0-9]{2}$",
-      "verifier_finding": "^VF-(?:U[1-9][0-9]*|AM[0-9]{2})-[0-9]{2}$",
-      "plan_defect": "^DEF-plan-[0-9]{2}$",
-      "cannot_validate": "^CV-[0-9]{6}-[a-z0-9][a-z0-9-]{0,47}-r[1-9][0-9]*-(?:(?:U[1-9][0-9]*|AM[0-9]{2})-)?[0-9]{2}$",
+      "deviation": "^DEV-(U[1-9][0-9]*|ORCH)-[0-9]{2,}$",
+      "park": "^PARK-U[1-9][0-9]*-[0-9]{2,}$",
+      "verifier_finding": "^VF-(?:U[1-9][0-9]*|AM[0-9]{2,}|ORCH)-[0-9]{2,}$",
+      "plan_defect": "^DEF-plan-[0-9]{2,}$",
+      "cannot_validate": "^CV-[0-9]{6}-[a-z0-9][a-z0-9-]{0,47}-r[1-9][0-9]*-(?:(?:U[1-9][0-9]*|AM[0-9]{2,}|ORCH)-)?[0-9]{2,}$",
+      "allocator_segment": "U[1-9][0-9]*|AM[0-9]{2,}|ORCH",
       "requirement": "^REQ-[0-9]{3}$",
       "assumption": "^A-[0-9]{2}$",
       "acceptance_criterion": "^AC-[0-9]{1,3}$",
@@ -63,8 +69,8 @@
       "quick_dir": "^[0-9]{6}-[a-z0-9][a-z0-9-]*$",
       "debug_file": "^[a-z0-9][a-z0-9-]*\\.md$",
       "obligation": "^OBL-[A-Z0-9]+-[0-9]{2,}$",
-      "amendment": "^AM-[0-9]{2}$",
-      "amendment_record": "^\\s*(?:[-*]\\s+|[0-9]+\\.\\s+|#{1,6}\\s+|\\|\\s*)?[*_`]*(AM-[0-9]{2})[*_`]*\\s*(?:[—–-]|\\|)\\s*[*_`]*[0-9]{4}-[0-9]{2}-[0-9]{2}\\b",
+      "amendment": "^AM-[0-9]{2,}$",
+      "amendment_record": "^\\s*(?:[-*]\\s+|[0-9]+\\.\\s+|#{1,6}\\s+|\\|\\s*)?[*_`]*(AM-[0-9]{2,})[*_`]*\\s*(?:[—–-]|\\|)\\s*[*_`]*[0-9]{4}-[0-9]{2}-[0-9]{2}\\b",
       "cannot_validate_short": "^CV-[0-9]{2}$",
       "cannot_validate_short_token": "(?<![\\w-])CV-[0-9]{2}(?![\\w-]|…|\\.\\.\\.)",
       "run_date": "[0-9]{6}",
@@ -141,6 +147,9 @@
     "unit": "^wow/{run_core}/U[1-9][0-9]*$",
     "integration": "^wow/{run_core}/int$",
     "base_ref": "wow/{run_id}/base",
+    "run_commit_grep": "\\[T:{run_id}(\\]|\\.)",
+    "$run_commit_grep_r15b_comment": "ADV-R15b-01 (v0.7.7 R15b): the first cut matched the run id ANYWHERE in a message, bounded only against `-r1`/`-r10` — so the P1 commit that registers a requirement row under the run's trailer discharged `gate-2 --close`'s updated-row check (red on v0.7.6, green on the first v0.7.7 build), and so did another run's commit whose body mentioned this run. The matcher is now the run's LANE TRAILER — `[T:<run-id>]` or `[T:<run-id>.T…]`, the run id a whole token — handed to `git log -E --grep` and re-read by gates.py on mention-masked text (a backticked trailer is a mention, as in GATE-1); and only commits NEWER than the run's plan anchor count (the oldest commit adding a `signed:` line to the run's PLAN, else the commit that created it; no committed PLAN → the message source contributes nothing and the refusal says so). A row first created inside that window counts, as it always has under base...HEAD.",
+    "$run_commit_grep_comment": "engine/F-144 (v0.7.7): 'what did this run modify' was EITHER the base...HEAD diff (when the base ref exists) OR the commits whose message names the run — never both. P3 puts ORCH commits ON the run base (plan amendments, wave merges), so with HEAD = wow/<run>/base the diff is empty, the message fallback was skipped because the ref exists, and `gate-2 --close` reported 'never updated in run' for a row the run had updated (GATE-5's blocking half degraded to advisory by the same cause). Both sources are now UNIONED. This is the message matcher, a POSIX ERE handed to `git log -E --grep` with {run_id} filled: the run id bounded on both sides, so `…-r1` no longer matches a `…-r10` commit (the old bare-substring grep did).",
     "int_ref": "wow/{run_id}/int",
     "history_rewrite_entry": "^(reset:|rebase|commit \\(amend\\)|branch: Reset to|update-ref)",
     "$history_comment": "prodsim/F-99 (v0.7.5): reflog subject prefixes that mean a unit branch's history was rewritten after it was cut — `gates.sh history --run <id>` refuses them before the wave-boundary merge. Local to the checkout holding the branches; P5 never archives a reflog.",
@@ -187,6 +196,8 @@
     ],
     "cascade_form": "^BLOCKED\\(cascade:[A-Za-z0-9._-]+\\)$",
     "cascade_prefix": "BLOCKED(",
+    "cascade_source": "BLOCKED\\(cascade:([A-Za-z0-9._-]+)\\)",
+    "$cascade_source_comment": "engine/F-152 (v0.7.7): cascade_form with the source captured and no anchors — status.mjs derives AT-3 as DISTINCT ROOT blockers: each BLOCKED(cascade:<src>) contributes <src> once, a plain BLOCKED row contributes itself. One park cascading to seven rows is one blocker, not seven.",
     "forbidden_synonyms": [
       "DONE",
       "FINISHED",
@@ -218,6 +229,8 @@
       "fixed"
     ],
     "$done_words_comment": "GATE-3. Used as a STATUS. Prose use is not gated; the check requires the word to head a table cell or follow a status colon.",
+    "unresolved_status_tail": "(?:\\s*$|\\s+[^\\sA-Za-z0-9]|[^\\sA-Za-z0-9_-])",
+    "$unresolved_status_tail_comment": "ADV-R15b-05 (v0.7.7 R15b): the walk reads a row's status from the header-resolved status column, and from EVERY cell when the table has none. In that unresolved case `startswith('OPEN')` enrolled a FIXED defect whose description began \"Open redirect on /login\" — a false refusal at `gate-2 --close`. A cell of an unresolved row states a walkable status only when it starts with the status in UPPER CASE as a whole word (`FAILED ev:cmd{…}`), or — in any case — is the status followed by this tail: nothing, or punctuation (`Open`, `open — awaiting fix`, `Open: …`; a hyphen written straight onto the word, `Open-ended`, is a word, not a status). Prose that merely begins with the word is not a status. A resolved status column keeps the prefix test.",
     "status_columns": [
       "Status",
       "State",
@@ -279,6 +292,8 @@
     },
     "capture_line": "^\\s*capture:\\s*(\\S+)\\s*$",
     "$capture_comment": "prodsim/F-96 (v0.7.5): a repo's formatter runs AFTER the paste and rewrites pasted evidence (`*` → `_`, trailing whitespace stripped in fences, `\\*` escapes) silently — the file passes prettier because prettier wrote it, GATE-3 passes because the citation's form is unchanged. A fenced paste preceded by a `capture: <path>` line names its capture file; GATE-3 compares the fence body with that file byte for byte at the sweep, after any formatter has run, so a rewrite fails loudly. The path is repo-relative, or relative to the citing document's directory.",
+    "citation_edge_space": "(?<=\\{)\\s+|\\s+(?=\\})",
+    "$citation_edge_space_comment": "ADV-R16-09 (v0.7.7 R16b): GATE-7 counts DISTINCT citations in a struck registry row's ev cell (ADV-R15a-04), and `ev:commit{abc1234} ev:commit{ abc1234 }` counted as two — the pasted-twice case with two spaces added. Before two citations are compared, runs of whitespace collapse to one space and whitespace matching this (just inside the braces) is removed.",
     "attest_ruling": "ev:attest\\{[^{}:]+:\\s*Q\\s+\"[^\"{}]+\"\\s+A\\s+\"[^\"{}]+\"\\s*@[0-9]{4}-[0-9]{2}-[0-9]{2}",
     "$attest_ruling_comment": "prodsim/F-110 (v0.7.5): an attest records a CLAIM, not the question put and the answer given — a PO's 'not intended' was captured beside the wrong question and read as a ruling on the reverse case; a seam decision rested on it for a day. A RULING (a decision between options) quotes both halves: ev:attest{PO: Q \"<question as put>\" A \"<words as given>\" @<date>}. GATE-3 requires this form for an attest in a table column headed by one of status_vocab.ruling_columns; the plain form stays valid everywhere else.",
     "validate_shape": true,
@@ -290,6 +305,11 @@
     "$attest_comment": "F-27 (v0.6.3): evidence for a task placed with a human IS a person's decision — 'the operator read one row and declined to issue the next statement' has no command to cite, and dressing it as ev:cmd records a human decision in the grammar of a shell command. ev:attest{who: claim @date}. The opener is now GENERIC: an ev: token whose kind is outside evidence.types is a GATE-3 failure — a malformed known kind failed loudly while an invented kind was silently invisible, and the invented kind is the author who believes they are complying."
   },
   "scan_targets": {
+    "named_paths": {
+      "$comment": "engine/F-125 + prodsim/F-133 + prodsim/F-142 (v0.7.7): a path NAMED with --paths that the gate does not grade was skipped in silence and the gate passed on a smaller set (or on zero). The rule, one helper for every gate listed in `gates`: a named path that does not exist is a REFUSAL (a misspelled path is not a smaller subject); a named path the gate's own scope rule drops (citation_scan_exclude for GATE-3/5, pii_scan.paths for GATE-14) is NAMED with the rule that dropped it; and a --paths call that graded none of the files it named is a refusal, not a vacuous pass (ADV-R9-06's rule for --run). GATE-15 applies no exclusion to a named path at all — a P5 delegate's report lives under runs/archive/ and its self-check must grade it (engine/F-125). GATE-11 is not listed: it takes deletions by design. Hooks call --staged, never --paths, so a staged deletion is untouched.",
+      "gates": ["gate-3", "gate-5", "gate-9", "gate-14", "gate-15"]
+    }
+,
     "$comment": "The document set GATE-3 and GATE-5 sweep. GATES-SPEC names these docs in prose; this is their machine home.",
     "gated_docs": [
       "docs/REQUIREMENTS.md",
@@ -303,6 +323,10 @@
       "docs/GAPS.md"
     ],
     "$gated_docs_comment": "prodsim/F-94 items 1–2 (v0.7.5): the scan set predated FORMATS §13's audit verdict table (FINDINGS.md, findings/*.md) — two GATE-3 violations sat committed in a findings file until someone happened to name it with --paths, and an AC saying 'GATE-3 passes the file at sweep' was graded by a sweep that never read the file. `gate-3 --run <id>` additionally scans EVERY .md under that run's directory (active or archived)."
+  },
+  "mention_mask": {
+    "$comment": "platform/F-109 (v0.7.7): the inline code-span pattern, read by gates.py (_mask_inline_code, _mask_inline_code_doc, GATE-1's commit-body scan) AND status.mjs — five private copies of a single-backtick regex read a DOUBLE backtick as an empty span, so the content of a ``…`` span stayed live text: a double-backticked citation satisfied GATE-3, a double-backticked template was refused as malformed, and GATE-1 counted a double-backticked trailer mention. CommonMark pairing: an opening run of N backticks closes on the next run of exactly N; a run with no partner masks nothing. Portable between Python re and JS (fixed-width lookbehind only; [\\s\\S] instead of a DOTALL flag).",
+    "code_span": "(?<!`)(`+)(?!`)([\\s\\S]*?)(?<!`)\\1(?!`)"
   },
   "citation_scan_exclude": [
     "runs/archive/**",
@@ -330,6 +354,8 @@
       "$comment": "The escape hatch GATE-6 honours when an area has no map: the ORCH records the P0 outcome in the run's HANDOFF. It is a format, so it lives here and is documented in FORMATS §6 — an engine-only vocabulary nobody can read is not an escape hatch, it is a trapdoor.",
       "file": "runs/{run_id}/HANDOFF.md",
       "pattern": "^p0-record:\\s*{area}\\s*=\\s*({values})\\b",
+      "any_area": "[^=\\n]+?",
+      "$any_area_comment": "advisor/F-207 (v0.7.7): the {area} filler for a reader that wants EVERY p0-record line (status.mjs's HANDOFF structure advisory), not one area's.",
       "values": [
         "fresh",
         "not-required",
@@ -382,8 +408,11 @@
     "preamble_fields": ["spec", "run", "date", "author", "status", "story-continuity", "run-base", "tier", "reviews"],
     "$reviews_comment": "platform/F-97 fix 3 (v0.7.5): `reviews: <n>` in the plan preamble records the G2a adversarial-review rounds the plan went through, in a field the deriver reads (status.mjs prints it) — 7 of 14 pilot plans retained no review record and an audit had to reconstruct rounds from prose.",
     "reads_lint": {
-      "path_token": "(?<![\\w/.$-])((?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+)(?![\\w/])",
+      "path_token": "(?<![\\w/.$-])((?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]*)(?![\\w/.-])",
+      "$path_token_comment": "advisor/F-201 (v0.7.7): the token's lookahead forbade only a word character or '/', so a directory token written with its trailing slash (`data/sets/cases-good/`, `runs/<run-id>/evidence/U1/` — every run id is hyphenated) backtracked to the last '-' or '.' and the lint graded a shorter path that exists nowhere. The last segment may now be EMPTY (a directory token is matched whole and skipped as a directory) and the lookahead forbids every segment character, so no stop inside a segment is possible. `trailing_punct` is stripped from the token afterwards: a path that ends a sentence (`edit src/a.py.`) is the path, not a file named 'a.py.'.",
+      "trailing_punct": ".,;:",
       "id_kinds": ["park", "plan_defect", "amendment", "cannot_validate"],
+      "$marker_scope_comment": "advisor/F-204 (v0.7.7): the `lint-ok:` marker (verify_lint.accept_marker) exempts ONLY the path tokens and ids written after it in the same row (a directory token `target/` exempts the paths under it). It used to skip the whole row: one marker written for a build-output path also hid every other undeliverable path and every unallocated id of that task. The marker is read from the Action, Verify and Non-vacuity cells by GATE-8 and GATE-13 alike.",
       "$comment": "platform/F-97 (v0.7.5): adversarial review rounds measurably do not catch plan clauses that point at nothing — 9 of 11 traced defects survived every round, in runs with 5 and 7 rounds, and every survivor was decidable from the plan text. GATE-8 extracts every repo path a task's Action/Verify names (a token with a `/` whose first segment is a directory in the tree) and refuses the plan unless the path is tracked at HEAD, under the unit's own owns:, under a lower-wave unit's owns:, declared in inputs:, or the unit's own reports/evidence files; and every PARK-/DEF-plan-/AM-/CV- id a clause names must be allocated somewhere outside that cell. F-58's rule extended from declared inputs to used ones. The visible escape is the same `lint-ok: <reason>` marker GATE-13 honours."
     },
     "$preamble_fields_comment": "platform/F-70 + ADV-R9-05 + ADV-R10-05 (v0.7.3): the F-28 scan exempts plan-preamble header fields by NAME, not by shape — 'story-continuity: …never declined…' is schema and must pass, while 'constraint: executors must never…' is a rule wearing a key: value costume and must fail (it reaches no executor). An unlisted descriptive field carrying a normative word is a false red whose remedy is adding the field here (a package change, deliberately — the exemption list is part of the plan schema).",
@@ -392,6 +421,10 @@
     "scalar_field": "^{name}:\\s*(.+)$",
     "inline_list_field": "^{name}:\\s*\\[(.+?)\\]\\s*$",
     "$inputs_comment": "F-58 (v0.7.2): a unit's declared cross-unit inputs — paths it READS that another unit produces. GATE-8 checks each one is covered by some other unit's owns at a STRICTLY LOWER wave, or the input is unreachable by construction under the branch model (wave-N branches carry only waves <N). Undeclared inputs stay invisible; the field exists so the dependency is a lint, not an adversarial-review catch — eight plan revisions and seven review rounds missed one.",
+    "input_state_qualifier": "^(.*\\S)\\s+@wave-([0-9]+)$",
+    "$input_state_comment": "advisor/F-203 (v0.7.7, DESIGN — decided by recommendation, PO veto open): an `inputs:` entry may name the STATE it reads — `<path> @wave-<n>` is the file as it stands on the tree cut at the wave-n boundary, whoever owns the path now. GATE-8 accepts it when n is strictly below the unit's own cut and the path already exists (tracked at HEAD or on wow/<run>/int); the owner's wave is not consulted. Without it a read of an existing file whose ownership moved to a later-wave unit passed when undeclared and was refused when declared.",
+    "unit_run_segment": "^(?:reports|evidence)/(U[1-9][0-9]*)(?![0-9A-Za-z_])",
+    "$unit_run_segment_comment": "engine/F-127 (v0.7.7): FORMATS §9 confines a unit's writes under runs/ to its own run's reports/<unit>*.md and evidence/<unit>/, and GATE-8 checked `owns:` only against the ORCH-owned globs. Applied to the part of an `owns:` entry after runs/<this run>/: a unit segment that is not the owning unit's is another unit's report or evidence. An entry whose run segment is a different literal run, the archive or a reserved lane directory (runs_layout.archive_dir / reserved_dirs) is another tree altogether. Both are refused; a same-run path outside reports/evidence (a findings/ file, an unsegmented evidence directory) is an advisory note only — signed plans carry them.",
     "unit_fields": {
       "owns": {
         "required": true,
@@ -433,7 +466,7 @@
       "dispatched_at_wave": {
         "required": false,
         "kind": "integer",
-        "$comment": "prodsim/F-104 (v0.7.5): `wave:` is where a unit's outputs first become available (what the F-58 input rule reads). A unit RE-DISPATCHED at a later boundary (P3 step 10 amendment) records that boundary here; its declared inputs may then come from any wave strictly below it, and the value must exceed wave:."
+        "$comment": "prodsim/F-104 (v0.7.5): `wave:` is where a unit's outputs first become available (what the F-58 input rule reads). A unit RE-DISPATCHED at a later boundary (P3 step 10 amendment) records that boundary here; its declared inputs may then come from any wave strictly below it, and the value must exceed wave:. advisor/F-202 + prodsim/F-126 + engine/F-139 (v0.7.7): a re-dispatched producer has TWO passes and GATE-8 tells them apart per PATH, not per unit — an output that already exists (tracked at HEAD or on wow/<run>/int) is a first-pass output and is available from wave:, so consumers that ran before the re-dispatch, or are cut at its boundary, keep reading it; a path of that unit that exists nowhere yet can only be written by the re-dispatch and is available from dispatched_at_wave: (ADV-R12-07's fail-safe reading, now confined to the case it was written for)."
       },
       "governs": {
         "required": false,
@@ -484,15 +517,17 @@
       "runs/*/reports/U*-verify.md"
     ],
     "delta_verifier_paths": [
-      "runs/*/reports/AM-*-verify.md"
+      "runs/*/reports/AM-*-verify.md",
+      "runs/*/evidence/AM-*"
     ],
+    "$delta_verifier_inputs_comment": "prodsim/F-131 (v0.7.7): a plan amendment's delta verifier is nobody's unit, so its report and its captures had no producer and the re-dispatched unit that consumes them could not declare them (GATE-8: 'NO other unit owns'). Like an ORCH record (prodsim/F-108) a path under these globs is a declarable input with no producer unit — accepted at G2, its existence on int checked at the consuming wave's boundary — and no unit may claim it in owns:. The delta verifier's captures live at runs/<id>/evidence/AM-<nn>/ (the second glob covers the directory and everything under it).",
     "$delta_verifier_comment": "platform/F-95 + F-93 (v0.7.5): P3 §4 creates a delta verifier for an ORCH-authored plan amendment and no schema named its report's path or owner, so every run-wide ownership check went red on the amendment machinery working as designed. The report lives at reports/AM-<nn>-verify.md, allocates VF-AM<nn>-<nn>, and is NOBODY's unit output: it is deliberately not in agent_writable_paths, so a unit still cannot claim it in owns:.",
     "unit_body_end": "^##\\s",
     "$unit_body_end_comment": "A unit's body ends at the next level-2 section. Without this the last unit swallowed the Coverage matrix, whose rows name task ids and were read as task rows.",
     "non_vacuity_column": "Non-vacuity",
     "$non_vacuity_comment": "F-9 / GATE-13 (v0.6.2): one cell per task naming a plausible wrong answer the Verify rejects, citing something runnable (gate-4's proof rule), or MANUAL for a PO-owned row. Deliberately NOT in task_table_columns: GATE-8 must keep passing signed historical plans; GATE-13 owns the column and binds only while the plan is unsigned.",
     "contracts_section": "Contracts",
-    "$contracts_comment": "F-28 (v0.6.3): the unit section is the only channel to an executor (P3: manifest = unit section + interface contracts + CONVENTIONS, nothing else), so a rule that binds EVERY unit needs a home P3 delivers — a credential-safety prohibition written into an amendment section was gated, committed, and read by nobody. P3 appends '## Contracts' to every executor manifest; GATE-8 flags normative language outside unit sections and this block.",
+    "$contracts_comment": "F-28 (v0.6.3): the unit section is the only channel to an executor (P3: manifest = unit section + interface contracts, nothing else — v0.7.7, frisbii/F-20: the list also named CONVENTIONS, a file no phase produces), so a rule that binds EVERY unit needs a home P3 delivers — a credential-safety prohibition written into an amendment section was gated, committed, and read by nobody. P3 appends '## Contracts' to every executor manifest; GATE-8 flags normative language outside unit sections and this block.",
     "normative_pattern": "(?i)\\b(must not|must never|never [a-z]+|is forbidden|shall not|must\\b)"
   },
   "report_row_schema": {
@@ -507,6 +542,8 @@
       "defects",
       "new-gaps"
     ],
+    "defects_section": "^#{1,6}\\s*defects\\b",
+    "$defects_section_comment": "prodsim/F-127 + prodsim/F-145 (v0.7.7): P4 step 2 says a `## defects` row whose status is OPEN is a walk item, and the engine enrolled it only when its first cell was a `DEF-plan-<nn>` — a RUN-REPORT whose only open items were `VF-…` defect rows printed 'no walk artifact owed'. A heading matching this (case-insensitively) opens the defects section; inside it, a row whose status is in status_vocab.walkable_defect_statuses is enrolled by its WHOLE first cell, any id family. Active runs only — an archived run keeps the population it closed with. `## new-gaps` CV records are deliberately NOT enrolled: their durable home is the escrow's question (GATE-7), and one obligation belongs under one gate.",
     "evidence_required_for": [
       "COMPLETED",
       "FAILED"
@@ -588,9 +625,20 @@
     },
     "signoff_record": "^signed:(?:\\s+(G[0-9]+))?\\s+([0-9]{4}-[0-9]{2}-[0-9]{2})\\s+ev:jira\\{[A-Z][A-Z0-9]+-[0-9]+\\}",
     "signed_status_token": "^status:.*\\bSIGNED\\b",
+    "signed_status_line": "^status:\\s*SIGNED(?:[\\s(),/+&;:·—–-]|at|and|G[0-9]+|[0-9]{4}-[0-9]{2}-[0-9]{2})*$",
+    "$signed_status_line_comment": "ADV-R15b-02 (v0.7.7 R15b): the WHOLE-line form of a signature status — `status: SIGNED`, `status: SIGNED at G1`, `status: SIGNED (G1, G4)`, `status: SIGNED at G4 2026-09-05` — the only status line GATE-9's drift arm treats as non-content (non_content_lines). The first cut dropped any line on which signed_status_token matched, anywhere in the file, so `status: AC-2 (SIGNED off verbally) the system also deletes …` in the body was invisible to the amendment check. A status line carrying any other word is content.",
     "status_header": "^status:\\s*(.+)$",
     "kind_header": "^kind:\\s*(feature|audit|fix|probe|remediation)\\s*$",
     "$kind_header_comment": "DEV-R11-11 (v0.7.4): P4 step 3 keys the reconciliation home on the spec's kind and no received doc defined where it lives — it is a spec HEADER field, one of gap_row.spec_kinds (the same list gate-12 --kind takes; P1 lists it). Convention, read by no gate yet; a missing kind reconciles as `feature` (new version).",
+    "reconcile_in_place_kinds": ["audit", "fix", "probe", "remediation"],
+    "$reconcile_in_place_comment": "engine/F-162 + engine/F-123 + prodsim/F-119 (v0.7.7): the spec kinds P4 step 3 reconciles IN PLACE — their header carries the G1 record AND, later, the G4 record. GATE-9 read only the FIRST `signed:` line, so `--gate G4` refused the shape the playbook prescribes and a refusal pointed at a v<N+1> that an in-place kind never has. Every record in the header window is read now, in any order; `--gate G<n>` passes on the record whose token is G<n> (else a legacy tokenless record). The v<N+1> hint is printed only for a spec whose kind is NOT in this list.",
+    "non_content_lines": ["signoff_record", "signed_status_line"],
+    "$non_content_comment": "engine/F-124 + engine/F-123 + engine/F-145 (v0.7.7): GATE-9's drift arm treated every byte after the signature as a modification owing an AM-<nn> record — so the [PO] close step's own `signed: G4 …` line, and P5 step 3's mandated re-point of `runs/<id>/…` citations to `runs/archive/<id>/…`, each turned the next sweep red. A commit is NON-CONTENT when the artifact is identical before and after once (a) every line matching one of the jira_mapping keys named here is dropped and (b) runs_layout.archive_repoint is undone; such a commit is skipped and the AM count is compared across the newest commit that IS a content change (so 'silent edit, then a signature or re-point commit' still fails). The baseline is the OLDEST commit that introduced any record in the header — listing a new `signed:` line first no longer resets it.",
+    "signoff_line_grep": "^signed:",
+    "iteration_bound_gates": ["G4"],
+    "$iteration_bound_comment": "prodsim/F-119 face 2 (v0.7.7): the closing gates whose record must POSTDATE the run's PLAN signature (see $signoff_line_grep_comment). G4 only: a G1 record legitimately predates the plan it governs, and G2's record IS the plan signature.",
+    "$signoff_line_grep_comment": "prodsim/F-119 face 2 (v0.7.7): a POSIX BRE for `git log -G`, the line key of signoff_record. `gate-9 --gate G4 --run <id>` binds the G4 record to the ITERATION: the oldest commit that added a `signed:` line to the run's PLAN is when the run was signed at G2, and the spec header must carry MORE G4-token records now than it did at that commit — a previous iteration's G4 line on a spec reconciled in place no longer closes the next iteration. Count-and-compare, no format change; identical lines (same day, same Jira key) still count twice. When the PLAN signature is uncommitted, squashed into the same commit as the G4 record, or the run is archived, the binding is skipped with a note (never a refusal).",
+    "$tokenless_g4_comment": "ADV-R16-02 (v0.7.7 R16b) — supersedes DOC-R15-02's count of tokenless records. `gate-9 --gate G4 --run <id>` on a header in which NO record names G4 is REFUSED (remedy: `signed: G4 <date> ev:jira{KEY-nn}`, or the token put on the run's existing close line), except ONE legacy shape established from the artifact: the file is the successor v<N+1> of the spec the run's PLAN names in `spec:`, its header carries exactly ONE signed: record, that record does not also stand in v<N>'s header (a copy that carried the G1 line over), and the file is absent from the parent of the commit that signed (else created) the run's PLAN — added, not modified, since. Counting `signed:` lines of any kind closed G4 on the G1 line when it shared a commit with the PLAN signature, when a `signed: G1`/`signed: G2`/duplicate line was added later, and when the PLAN was unsigned. RESIDUAL, printed on the PASS: in the legacy shape nothing proves the one tokenless line signs G4. Not graded: archived runs; `--gate G4` without --run; `--gate G1`/`G2`. A header that DOES name G4 keeps the count-and-compare of $signoff_line_grep_comment unchanged.",
     "header_lines": 25,
     "$signed_status_comment": "Case-SENSITIVE and deliberately so. Matching case-insensitively made GATE-9 read the prose 'not signable, not signed' in a blocked draft's header as a sign-off claim. A gate that fires on prose is as useless as one that never fires.",
     "closing_gates": {
@@ -602,7 +650,7 @@
     "$signoff_gate_comment": "F-15 (v0.6.3): the record may carry the gate it attests — 'signed: G4 2026-08-24 ev:jira{K-1}'. When present, gate-9 --gate G<n> requires it to MATCH: a G1 record on a superseded spec was closing G4. Legacy tokenless records remain valid (a date and a key), but new sign-offs should carry the token; the sweep lint accepts both."
   },
   "non_vacuity": {
-    "$comment": "GATE-4. An invariant declares a rule; a non-vacuity proof shows the rule can fail. The proof must cite something runnable — an ev: citation or a path that exists — because 'non-vacuity: yes' is not a proof.",
+    "$comment": "GATE-4. An invariant declares a rule; a non-vacuity proof shows the rule can fail. The proof must cite something runnable — an ev: citation or a path that exists — because 'non-vacuity: yes' is not a proof. Proof paths are REPO-ROOT-relative, like every ev:file target (prodsim/F-134: `evidence/U1/x.txt` is not `runs/<id>/evidence/U1/x.txt`), and resolve through the shared archive/resolved rewrite (prodsim/F-128: a cited run that was archived, or a debug record moved to resolved/, is a file that moved — not a proof that died).",
     "invariant_marker": "^\\s*invariant:",
     "proof_marker": "^\\s*non-vacuity:\\s*(.+)$",
     "proof_must_cite": true,
@@ -624,7 +672,21 @@
     "walk": "runs/{run_id}/walk-G4.md",
     "walk_classes": ["fix-iteration", "spec-wrong", "defer", "accept-as-gap", "resolved-in-run"],
     "walk_resolved_class": "resolved-in-run",
-    "$walk_classes_comment": "platform/F-98 (v0.7.5): P4 step 2's four classes had no answer for a plan defect repaired at G2a before execution, so the walk pushed closed records into the registry F-51 keeps for open obligations. `resolved-in-run` routes nowhere and must cite the repairing commit or amendment in the same walk row (gate-2 --close refuses it uncited). The class list is the P4 vocabulary; the engine gates only the resolved class's citation.",
+    "walk_tier_column": "tier",
+    "walk_po_tier": "^(?:P\\.?O\\.?|product[\\s_-]+owner)(?![A-Za-z0-9])",
+    "walk_decision_columns": ["overrule", "decision", "po decision"],
+    "walk_confirm_words": ["confirmed"],
+    "walk_confirm_tail": "^(?:[\\s—–:;,.()*_`~/-]|\\b(?:by|the|PO|on|at|G4)\\b|\\d{4}-\\d{2}-\\d{2}|ev:[a-z]+\\{[^}]*\\})*$",
+    "walk_decision_token_end": "(?![A-Za-z0-9]|[-_][A-Za-z0-9])",
+    "walk_decision_placeholder": "\\?|\\b(?:tbd|tbc|pending|undecided|unconfirmed|unresolved|not\\s+yet|to\\s+be\\s+(?:decided|confirmed|determined))\\b",
+    "$walk_po_cell_comment": "ADV-R16-03 (v0.7.7 R16b): the PO-tier rule was a PREFIX test on both cells — `confirmation pending`, `confirm with PO — pending`, `deferred to the PO — not yet decided` and `defer? TBD` closed a PO row (and the PASS line then attributed a decision to the PO), and a tier cell spelled `po`, `P.O.` or `product owner` was not PO-tier at all. TIER: walk_po_tier is matched case-insensitively after decoration is stripped (`po`, `**PO**`, `P.O.`, `Product Owner`, `PO (reason)`; `postponed` and `policy` are not PO). DECISION, exactly one of two shapes, case-insensitive, leading decoration stripped: (1) a member of walk_confirm_words as a whole word, and the rest of the cell is nothing but walk_confirm_tail material — separators, `by` / `the` / `PO` / `on` / `at` / `G4`, an ISO date, an ev: citation (`confirmed`, `Confirmed 2026-12-04`, `confirmed by PO`, `confirmed — PO 2026-12-04 ev:jira{…}`); (2) a walk class as a WHOLE token — the class cell's normalisation (walk_class_strip, walk_class_join), then walk_decision_token_end: the class is not the stem of a longer word (`deferred`, `defer-ish`) — whose remainder carries no walk_decision_placeholder marker (`?`, TBD, TBC, pending, undecided, unconfirmed, unresolved, not yet, to be decided/confirmed/determined). The remainder of a class decision is otherwise free text (`fix iteration → r2`, `accept as gap — PO 2026-12-04`, `resolved-in-run — fixed in ev:commit{…}`). Anything else is refused on an ACTIVE run, naming the row and quoting the cell. The class cell (cell 2) keeps its prefix reading. The placeholder list is a closed vocabulary, not a parser: a novel placeholder after a whole class word passes — the whole-word and confirm-tail rules are the mechanical part.",
+    "$walk_po_decision_comment": "DEV-R15-02 (v0.7.7 R15b, DESIGN — decided in the PO's absence, open to veto): `gate-2 --close` printed `N/N classified` on the preparer's proposal alone; a row whose tier is `PO` and whose overrule cell read `TBD` closed G4, and an overrule to `resolved-in-run` owed no citation. The walk table's header names the tier column (walk_tier_column) and the decision column (the first header cell that STARTS with a member of walk_decision_columns — `overrule`, `overrule / confirm`, `decision`). A row whose tier cell matches walk_po_tier (after decoration is stripped) is the PO's: its decision cell states a walk class (the decided class — the same as cell 2 is a confirmation, another is an overrule) or a member of walk_confirm_words — how the cell is read was a prefix test in R15b and is the two exact shapes of $walk_po_cell_comment since R16b (ADV-R16-03); anything else — empty, `TBD`, `—` — is refused on an ACTIVE run. When the decision cell states `resolved-in-run` the row owes that class's citation. A table with no tier column has no PO-tier rows (the three-cell row of v0.7.6 and earlier is not re-graded), and the gate's PASS line then says no PO decision is recorded.",
+    "walk_class_strip": "^[`*_~\\s]+",
+    "walk_class_join": "[\\s_]+",
+    "$walk_class_normalise_comment": "prodsim/F-127 (+F-129/F-144) + engine/F-132 + engine/F-150 (v0.7.7): `gate-2 --close` printed `walk: N/N … classified` with every classification cell EMPTY — the cell was never read, the numerator was the item count. The close form now reads cell 2 of each enrolled item's walk row: leading decoration matching walk_class_strip is removed, the text lowercased, runs matching walk_class_join become `-` (so P4's `fix iteration` / `accept as gap` are the formats.json `fix-iteration` / `accept-as-gap`), and the result must START with a member of walk_classes. An empty cell and a word outside the vocabulary are refused on an ACTIVE run; an ARCHIVED run's walk is reported, not re-graded. The printed numerator is the count of rows that passed.",
+    "archive_repoint": "(^|[^A-Za-z0-9_./-]){archive_dir}/({run_core})/",
+    "$archive_repoint_comment": "engine/F-124 (v0.7.7): the P5 step 3 rewrite as text — `{archive_dir}` is filled from runs_layout.archive_dir, and a match is rewritten to `<paths.runs_dir>/<run id>/`. Only the archive move of a well-formed run id is undone; any other path change stays a modification. Read by GATE-9's non-content test (jira_mapping.non_content_lines).",
+    "$walk_classes_comment": "platform/F-98 (v0.7.5): P4 step 2's four classes had no answer for a plan defect repaired at G2a before execution, so the walk pushed closed records into the registry F-51 keeps for open obligations. `resolved-in-run` routes nowhere and must cite the repairing commit or amendment in the same walk row (gate-2 --close refuses it uncited). The class list is the P4 vocabulary; since v0.7.7 gate-2 --close reads every enrolled item's class cell against it (see $walk_class_normalise_comment), and the resolved class additionally owes its citation.",
     "$walk_comment": "prodsim/F-86 (v0.7.4): P3 gives an executor a park for findings it does not own and a wave boundary to batch them at; P4's walk had neither, so a mid-walk finding had exactly one move — raise it now — and two of twenty items ate a context window before the walk was enumerated. The walk artifact is the P4 equivalent of the park: one row per RUN-REPORT failed/blocked/parked/defect item with its classification; findings surfaced mid-walk land here and are disposed of TOGETHER at G4. `gate-2 --close` at G4 refuses close when an item the RUN-REPORT carries is absent from it (moved from GATE-10 in R11b, ADV-R11-04; audit 2026-10-06 B2 corrected this comment).",
     "archive": "runs/archive/{run_id}/",
     "archive_dir": "runs/archive",
@@ -636,6 +698,10 @@
     ],
     "handoff": "runs/{run_id}/HANDOFF.md",
     "handoff_max_lines": 80,
+    "handoff_max_bytes": 8000,
+    "$handoff_max_bytes_comment": "prodsim/F-122 (v0.7.7): the 80-line limit was met by an 11-line, 40 KB HANDOFF — a line bound without a byte bound cannot fire on the shape it exists for (the hand-back got both in ADV-R13-02). 8000 ≈ 80 lines × 100 characters. ADVISORY like the line limit (PO 2026-08-24): status.mjs reports it, no gate acts on it.",
+    "handoff_heading_line": "^##\\s+(.+?)\\s*$",
+    "$handoff_structure_comment": "advisor/F-207 (v0.7.7): status.mjs reports, as an ADVISORY, a HANDOFF that lacks one of handoff_sections (each expected exactly once, as a whole `## <name>` line on fence-stripped text — handoff_heading_line), and — against the file's previous git version — p0-record lines or `## ` headings that a rewrite dropped. No gate acts on it.",
     "handoff_sections": [
       "position",
       "active-constraints",
@@ -702,23 +768,42 @@
       "verdict": ["FAIL", "PASS-with-carry-forwards"],
       "status": ["FAILED", "BLOCKED", "PARKED"]
     },
-    "$r13b_comment": "R13b (ADV-R13-01/02/03/04, DEV-R13-01/03/04/08): the section ends at the next heading or at the first blank line not followed by another field/list line; position counts non-blank lines (front matter excluded); bound in bytes as well as lines; indented code is a paste; fields are READ — `ids:`/`parked:` are `none` or ids of the named families, an id-shaped token that matches no family is refused; FIDELITY — every id the body defines (heading/list/row head, `id_families`) is in `ids:`, every id in `ids:` occurs in the body, and a FAIL/PASS-with-carry-forwards grade cell or FAILED/BLOCKED/PARKED status cell is named in `verdict:` (`verdict_must_name`). Delegate reports (FORMATS §14) live at `delegate_file` and are graded like unit reports.",
-    "delegate_roles": ["mapper", "premise", "preflight", "triage", "reconcile", "assemble", "walk", "publish"],
+    "$r13b_comment": "R13b (ADV-R13-01/02/03/04, DEV-R13-01/03/04/08): the section ends at the next heading or at the first blank line not followed by another field/list line; position counts non-blank lines (front matter excluded); bound in bytes as well as lines; indented code is a paste; fields are READ — `ids:`/`parked:` are `none` or ids of the named families, an id-shaped token that matches no family is refused; FIDELITY — every id the report ALLOCATES (a heading/list/row-head id of the report's own run, segment and role — `allocator_scope`, v0.7.7; before that: every line-head id of `id_families`) is in `ids:`, every id in `ids:` occurs in the body, and a FAIL/PASS-with-carry-forwards grade cell or FAILED/BLOCKED/PARKED status cell is named in `verdict:` (`verdict_must_name`). Delegate reports (FORMATS §14) live at `delegate_file` and are graded like unit reports.",
+    "delegate_roles": ["mapper", "premise", "preflight", "triage", "reconcile", "assemble", "walk", "publish", "classify", "review"],
+    "$delegate_roles_comment": "advisor/F-210 + advisor/F-213 + prodsim/F-135 + engine/F-142 (v0.7.7): the list is the set of role words whose file MUST open with a hand-back (`delegate_role_file`, a file `orch/<role>-…md` with none is refused). It is no longer the set of delegate files GATE-15 can see: any OTHER file matching `delegate_files` that carries a hand-back heading (or a near-miss of one) is a delegate report and is graded like the rest; one that carries none is an ORCH record — not graded, and NAMED on a `subject:` line so an ungraded delegate-shaped file is never invisible. `classify` (the FORMATS §7 ORCH-bookkeeping classifier, allocator of VF-ORCH-<nn>) and `review` (P2 step 2's reviewer) are the two package delegates the list had missed.",
     "delegate_file": "runs/{run_id}/orch/{role}-{n}.md",
+    "delegate_role_file": "{role}-*.md",
+    "delegate_files": ["runs/*/orch/*.md"],
     "files": [
-      "runs/*/reports/*.md",
-      "runs/*/orch/mapper-*.md",
-      "runs/*/orch/premise-*.md",
-      "runs/*/orch/preflight-*.md",
-      "runs/*/orch/triage-*.md",
-      "runs/*/orch/reconcile-*.md",
-      "runs/*/orch/assemble-*.md",
-      "runs/*/orch/walk-*.md",
-      "runs/*/orch/publish-*.md"
-    ]
+      "runs/*/reports/*.md"
+    ],
+    "$files_comment": "v0.7.7: `files` are graded unconditionally; `delegate_files` are graded when the basename matches `delegate_role_file` for a listed role OR the file carries a hand-back heading / near-miss (advisor/F-210). Read by gates.py (_handback_targets) and status.mjs (handbacksOf) — one predicate, two engines.",
+    "allocator_scope": {
+      "$comment": "engine/F-130 + engine/F-138 + advisor/F-212 (v0.7.7, one root cause filed three times): the fidelity arm read ANY id heading a bullet, heading or table row as an id the report ALLOCATES — a delegate that allocates nothing could not write `ids: none`, and a report tabulating other units' ids was refused. 'Allocates' is now decidable from the file: (1) RUN — a CV id qualified with another run's id is never this report's; (2) SEGMENT — the segment of a segmented id names its allocator (FORMATS §1, F-17), so it must equal the report's own, read from its file name by the first matching `reports` entry (`{1}` = the entry's capture group); an id with no segment (DEF-plan-<nn>, a legacy run-scoped CV) cannot be decided this way and stays a definition; (3) ROLE — the id's family must be one the role allocates (`role_families`: an executor allocates no VF, a verifier no DEV/PARK, a delegate no DEV — DEV-ORCH is ORCH-allocated); (4) in a role listed in `row_head_is_reference` a table-row head is a reference (a delegate's walk / classification / reconciliation table carries the walked id whole in its first cell by FORMATS §1 — GATE-7 settled the same question for the RUN-REPORT in R12b, ADV-R12-01). A file that matches no entry keeps the run rule only. The reverse rule is unchanged (an id `ids:` names must occur in the body), and an out-of-scope id listed in `ids:` is not refused — strictly a relaxation. GATE-7's VF double-definition arm reads the same entries: a line-head VF id in ANOTHER segment's verify report is a citation, except the collision prodsim/F-105 was written for (`double_definition_also`: an amendment verifier's report heading a UNIT-segment id).",
+      "id_segment": "-({segment})-[0-9]{2,}$",
+      "reports": [
+        {"file": "(?:^|/)reports/(U[1-9][0-9]*)\\.md$", "segment": "{1}", "role": "executor"},
+        {"file": "(?:^|/)reports/(U[1-9][0-9]*)-verify\\.md$", "segment": "{1}", "role": "verifier"},
+        {"file": "(?:^|/)reports/AM-([0-9]{2,})-verify\\.md$", "segment": "AM{1}", "role": "amendment-verifier"},
+        {"file": "(?:^|/)reports/(U[1-9][0-9]*)-[^/]*\\.md$", "segment": "{1}", "role": "other"},
+        {"file": "(?:^|/)reports/AM-([0-9]{2,})-[^/]*\\.md$", "segment": "AM{1}", "role": "other"},
+        {"file": "(?:^|/)orch/[^/]+\\.md$", "segment": "ORCH", "role": "delegate"}
+      ],
+      "role_families": {
+        "executor": ["deviation", "park", "cannot_validate", "plan_defect"],
+        "verifier": ["verifier_finding", "cannot_validate", "plan_defect"],
+        "amendment-verifier": ["verifier_finding", "cannot_validate", "plan_defect"],
+        "delegate": ["verifier_finding", "plan_defect"],
+        "other": ["deviation", "park", "verifier_finding", "cannot_validate", "plan_defect"]
+      },
+      "row_head_is_reference": ["delegate"],
+      "row_head_is_reference_own_segment": ["mapper", "premise", "preflight", "triage", "reconcile", "assemble", "walk", "publish"],
+      "$r15b_comment": "R15b (ADV-R15a-03, DOC-R15-03). ONE allocator rule for the ORCH segment, read by GATE-15 here and by the GATE-7 escrow: `VF-ORCH-<nn>` is allocated by a delegate in its own `orch/` report (the FORMATS §7 classifier, a reviewer) and belongs in that report's `ids:`; `CV-<run>-ORCH-<nn>` is allocated by the ORCH alone, in RUN-REPORT `## new-gaps` (P3 step 7) — like DEV-ORCH, so `cannot_validate` is NOT in the delegate role's families and a delegate that names one at a line head CITES it (`ids: none` is truthful; DOC-R15-03: the assembler, reconciler and walk preparer all handle the ORCH's CV ids and allocate none). A delegate that meets a validation limit of its own states it in `verdict:` and the ORCH allocates. The escrow does not depend on who allocated: GATE-7 reads every report GATE-15 grades and demands a registry row for every own-run CV RECORDED in any of them (ADV-R15a-02). ROWS (ADV-R15a-03): `row_head_is_reference` made every table row of a delegate file a reference, so a reviewer's own `VF-ORCH-01` in its findings table passed with `ids: none`; an own-segment id of a family the role allocates is a definition at a row head too, EXCEPT in the files of the roles listed in `row_head_is_reference_own_segment` (the citing delegates — their tables carry walked ids, `handback.delegate_role_file` per role). An unlisted role word defines. R16b (ADV-R16-06): outside the citing roles, a tabulated own-segment id the report does not list is a REFERENCE when another report in the same directory names it on its `ids:` line — every delegate shares the one ORCH segment, so the segment cannot say which file allocated the id; a tabulated id no other report lists stays this report's definition, and GATE-7 refuses one `VF-ORCH-<nn>` allocated by two delegate reports.",
+      "double_definition_also": {"amendment-verifier": "^U[1-9][0-9]*$"}
+    }
   },
   "audit_triggers": {
-    "$comment": "P4. Counters derived by status.mjs; any hit schedules an audit phase before new feature work.",
+    "$comment": "P4. Counters derived by status.mjs; a hit is a GAPS record — default blocks-new-feature-work, discharged by an audit phase (P4 step 5 defines it); a kind: audit run's own AT-2 hit is advisory (v0.7.7).",
     "AT-1": {
       "metric": "stand_ins_for_real_systems_committed_this_run",
       "threshold": 3,
@@ -731,7 +816,7 @@
     "$runnable_comment": "prodsim/F-91 fix 2 (R12b): the escrow refuses a recorded AT-2 row whose ev cell carries no ev:cmd{…} — the count is reproducible only from a runnable command over a stated range.",
     "AT-2": {
       "metric": "remediation_cycles_since_last_audit",
-      "$definition": "platform/F-101 + prodsim/F-91 (v0.7.5): one cycle = one TRIGGER (a park, a gate rejection, a verifier report whose findings forced a fix wave, a review round that did) with every commit answering it; a commit answering two triggers belongs to both; PO-authored plan amendments do not count, unit fix waves and ORCH fix-forward amendments do; window = this run's P1–P4 plus repairs made after the row was recorded (re-recorded into THIS run's figure); r>1 of the same spec continues the count; the row's citation is a runnable command over a stated range.",
+      "$definition": "v0.7.7 (engine/F-122, engine/F-151, prodsim/F-138, frisbii/F-19; over platform/F-101 + prodsim/F-91) — P4 step 5 is the single home; this is its summary: measures remediation churn of EXECUTED work. One cycle = one TRIGGER with every commit answering it (a commit answering two triggers belongs to both). A trigger is one FAIL-graded verifier pass (the pass, not its VF ids or FAIL rows), one park (its own cycle even when it carries a counted pass's finding), or one ORCH fix-forward plan amendment that answers no counted trigger. Episode rule: same-class triggers raised by one run of one check and answered by one fix wave or amendment are one cycle. Not counted: G2a plan-review rounds, PO-authored plan amendments, gate rejections (no committed source). Window = this run from first dispatch through P4 plus repairs made after the row was recorded (re-recorded into THIS run's figure); r>1 of the same spec continues the count; it restarts at the commit discharging an audit obligation recorded against the spec. The row's citation is a runnable command over a stated range printing one line per counted trigger. Figures recorded before v0.7.7 are read back, never re-derived.",
       "threshold": 5,
       "comparator": ">",
       "derived_by": "orch"
@@ -934,7 +1019,7 @@
       "where": "sweep + agent self-check (--paths)",
       "blocks": "gate",
       "inert_when": null,
-      "$comment": "v0.7.5: agent-report hand-back (handback schema). In sweep.always; every agent (executor, verifier, delegate) runs it on its own report before hand-back (P3). R13b: --p5 grades the archived named run; fidelity arms."
+      "$comment": "v0.7.5: agent-report hand-back (handback schema). In sweep.always; every agent (executor, verifier, delegate) runs it on its own report before hand-back (P3). R13b: --p5 grades the archived named run; fidelity arms. v0.7.7: `ids:` fidelity asks only for ids the report could ALLOCATE (handback.allocator_scope — engine/F-130, engine/F-138, advisor/F-212); the delegate set is open — any orch/ file carrying a hand-back is graded, the rest are named on a second `subject:` line (advisor/F-210, prodsim/F-135); a path named with --paths is graded wherever it lives and must exist (engine/F-125, prodsim/F-142)."
     }
   },
   "sweep": {
@@ -950,6 +1035,27 @@
     "p5_only": [
       "gate-7"
     ]
+  },
+  "escrow": {
+    "$comment": "GATE-7's obligation escrow (FORMATS §12) — the patterns and thresholds its walks read. Added v0.7.7; every key cites the finding that needed it.",
+    "verify_report_name": "(?:^|-)(?:re-?)?verify(?:-[A-Za-z0-9]+)*\\.md$",
+    "$verify_report_name_comment": "prodsim/F-115 (v0.7.7): the escrow read `reports/*-verify.md` only — a record born in a re-verify file (`U4-verify-2.md`, `PAM-01-verify-2.md`, `U4-reverify.md`) was read by nothing and retired with the archive. One name pattern for every place the escrow asks 'is this a verify report' (file name, not path).",
+    "cv_record": "^[ \\t]*(?:(?:#{1,6}[ \\t]+)[*_`]*{id}(?![\\w-])|(?:(?:[-*+]|[0-9]+\\.)[ \\t]+)?[*_`]*{id}[*_`]*[ \\t]*(?::|[\u2014\u2013]|-[ \\t]|\\(|$))",
+    "cv_record_field": "^[ \\t]*(?:[-*+][ \\t]+)?[*_`]*ids[*_`]*[ \\t]*:.*(?<![\\w-]){id}(?![\\w-])",
+    "$cv_record_comment": "prodsim/F-118 (v0.7.7): the long-form CV walk demanded a registry row for every id-shaped token — another run's id quoted while auditing it, and this run's own id inside 'No CV-… is allocated.' or a `git grep` census line. Two scopes now: (1) RUN — only ids of the run under judgment (`CV-<this run>-…`) are this run's debt; a foreign id is a mention, judged at its own run's P5. (2) RECORD vs MENTION — an own-run id is a record when it heads a heading, opens its FORMATS §5 block (`<id>:` / `<id> —` / `<id> (`, optionally a list item, decoration allowed) or stands alone on its line (cv_record), sits in a table row (any cell — a status table is a claim), or is listed on a hand-back `ids:` line (cv_record_field). An id that only ever occurs mid-sentence is listed once in an advisory note, not refused. No negation parsing. Discovery stays on RAW text (fenced and backticked records are still found — fail-safe is seeing more). {id} is filled with the escaped id; MULTILINE.",
+    "discharged_min_citations": 2,
+    "id_token": "(?<![\\w.-]){id}(?![\\w-])",
+    "$id_token_comment": "ADV-R15a-05 (R15b): the escrow bound a registry row to its subject by raw substring — a DEFERRED `.T02` was discharged by a row about `.T02b`, an audit-trigger hit on `…-r1` by a row about `…-r10` (the id-boundary class the release closed in GATE-2/GATE-5, branch_patterns.run_commit_grep). {id} is the escaped id; it is named when it stands as a whole token: not preceded by a word character, `.` or `-`, not followed by a word character or `-` (so `runs/<run>/x` and `<run>.T02` name the run, `CV-<run>-U1-01` and `<run>0` do not). Read by gates.py (GATE-7: the DEFERRED, OPEN-advisory and audit-trigger arms).",
+    "cv_foreign_record": "^[ \\t]*(?:(?:[-*+]|[0-9]+\\.)[ \\t]+)?[*_]*{id}[*_]*[ \\t]*(?::|[—–]|-[ \\t]|\\(|$)[^\\n]*\\n[ \\t]+(?:[-*+][ \\t]+)?[*_]*[A-Za-z][A-Za-z /-]*[*_]*[ \\t]*:",
+    "$cv_foreign_record_comment": "ADV-R15a-01 (R15b): prodsim/F-118 exempted every id of ANOTHER run as a mention, so a cannot-validate record written under a mistyped run id (`-r2` for `-r1`) escaped GATE-7 and GATE-15 — 'judged at its own run's P5', which never comes. A foreign-run id RECORDS here when it opens a FORMATS §5 block: the id heading its line (optionally a list item) followed directly by an INDENTED FIELD line (`  successor: …`) — this pattern — or when it is listed on a hand-back `ids:` line (cv_record_field). Such a record is refused by GATE-7 (escrow) and GATE-15 (hand-back): a record in this run's report is this run's claim. Still mentions: the id in a sentence, on a one-line bullet, in a table row (an audit tabulating an archived run's records), or the whole block inside a fence or backticks (read on claim text). {id} is the escaped id; MULTILINE.",
+    "$discharged_comment": "advisor/F-209 (v0.7.7): a DEFERRED cell (and, prodsim/F-137, an audit-trigger hit) needed an OPEN registry row forever — a deferral DISCHARGED after verification (row struck, discharge evidence joined to the ev cell, gap_row.$comment) could only pass by editing the verifier's report. A struck row satisfies the escrow when it is EVIDENCED: its ev cell carries at least this many unmasked ev: citations (creation + discharge), or the row carries a PO ruling in Q/A form (evidence.attest_ruling — a PO overrule, prodsim/F-137). A struck row with neither is an unevidenced closure and satisfies nothing.",
+    "id_cell_marker": "^(?:[-*+]|[0-9]+\\.)[ \\t]+",
+    "id_cell_decoration": "*_` ",
+    "$id_cell_comment": "prodsim/F-116 (v0.7.7): the DEFERRED walk took the item id from cell 1 verbatim — a bulleted line `- <task> | DEFERRED | …` kept its list marker, the cell was not id-shaped, and the deferral was dropped as garbage (a false accept since v0.7.4's shape filter). The marker and bold/italic/code decoration are stripped before the cell is read as an id.",
+    "tracker_key": "(?<![\\w-])[A-Z][A-Z0-9]+-[0-9]+(?![\\w-])",
+    "tracker_key_not": ["AT", "AM", "AC", "REQ", "CV", "OBL", "DEV", "VF", "PARK", "DEF", "ADR", "SPEC", "GATE", "ISO", "UTF", "SHA"],
+    "prose_queue_files": ["HANDOFF.md", "orch/*.md"],
+    "$tracker_key_comment": "prodsim/F-123 (v0.7.7, DESIGN — advisory form): a Jira operation queued as an open checkbox in HANDOFF/orch prose instead of jira-queue.md is applied by nothing and seen by nothing. At `gate-7 --p5 --run <id>` an OPEN checkbox line (runs_layout.open_checkbox) naming a tracker key in the named run's prose_queue_files is REPORTED (note, not refusal). The key is wow.config.json jira.project_key when set, else this generic shape minus the framework's own id prefixes (tracker_key_not)."
   },
   "gap_row": {
     "$comment": "FORMATS 12: docs/GAPS.md is the obligation registry. Consumed by gate_12, gate_7's escrow check, and status.mjs. A row is OPEN unless its id cell is struck through (~~OBL-XXX-01~~ = discharged; the discharge ev: citation joins the ev cell). The effect enum is CLOSED: an unrecognized value fails validation loudly and is never treated as non-blocking (v0.5.6, pilot N3).",
@@ -972,6 +1078,17 @@
     ],
     "effect_cell": "^(advisory|blocks-new-feature-work|blocks-install)\\b",
     "scope_parse": "scope:\\s*([^)\\s]+)",
+    "witnessed_from": [
+      "blocks-new-feature-work",
+      "blocks-install"
+    ],
+    "effect_witness_rule_marker": "\"effect_witness\":",
+    "effect_witness_depth": 200,
+    "$effect_witness_scope_comment": "ADV-R15b-04 (v0.7.7 R15b): the witness check read only the registry's last two git steps, so ANY later commit to docs/GAPS.md forgave an unwitnessed release, and on a shallow clone it compared nothing and said so nowhere. It now walks every registry version since the commit that brought the rule into the repo — the oldest commit in which formats.json gained the text effect_witness_rule_marker (history older than the rule is not re-graded by an upgrade) — capped at the newest effect_witness_depth registry commits; a row's LATEST release from a witnessed_from value must be witnessed in the row as it stands; the ev: citation must follow the note in the same cell (the row's pre-existing evidence citation is not the ruling's). A shallow clone, a cap hit, or an untracked registry is stated on the verdict line as INCOMPLETE / NOT RUN, never silently passed.",
+    "$effect_witness_baseline_comment": "ADV-R16-01 + ADV-R16-05 (v0.7.7 R16b) — supersedes two statements of $effect_witness_scope_comment. (1) BASELINE: the walk starts at the registry as committed just BEFORE the rule arrived — the parent of the oldest commit in which formats.json gained effect_witness_rule_marker, or HEAD when no commit carries the marker yet (rule installed, upgrade not committed; the installer's preview clone). HEAD then IS the commit that parent will be, so the same registry edits are graded on both sides of the upgrade commit: everything from the baseline on (the upgrade commit's own registry change included, and the worktree), nothing before it. The first cut anchored on the rule's commit itself and, with no such commit, read the registry's whole history — pre-rule flips went red until the upgrade was committed and green after. (2) OUTSTANDING release: a row's latest release from a witnessed_from value owes a witness only while the row is away from the value it left; any later version (HEAD or the worktree) in which the row carries that value again cancels it — 'restore the cell' is a remedy that works. The first cut never dropped a release, so a flip committed and then restored refused every kind for ever. Still a release: a second flip after a restore; a row born advisory, tightened, then released; a move to a different blocking value.",
+    "$effect_witness_path_comment": "ADV-R17-01 + ADV-R18-01 (v0.7.7 R17b) — supersedes clause (2) of $effect_witness_baseline_comment, the \"LATEST release\" clause of $effect_witness_scope_comment and the \"One prior version only\" sentence of $effect_witness_comment (ADV-R19-02). The walk kept ONE release per row (R16b: the latest pair), so restoring the last of two releases laundered the first: blocks-new-feature-work → blocks-install → advisory → blocks-install ended green with no witness. The rule is per change, on the path the row took: every step that leaves a witnessed_from value is a release and is kept, in order; a step that brings the row back to a blocking value it left drops that release and every release after it (the only thing that cancels one); each release still kept owes ITS OWN effect_witness note + citation in the row as it stands, so an earlier ruling's note stays in the row; a step off any other value is free. The first unwitnessed release is the one the refusal names. KNOWN LIMIT (ADV-R19-01, OBL-PKG-38): a return to a blocking value the row held earlier in the graded history is read as a restore even when the release it cancels was witnessed, so a witnessed re-tier blocks-install → blocks-new-feature-work edited back is not graded as the release of the feature freeze it is.",
+    "effect_witness": "effect:\\s*{old}\\s*(?:→|->)\\s*{new}\\s+[0-9]{4}-[0-9]{2}-[0-9]{2}",
+    "$effect_witness_comment": "prodsim/F-143 (v0.7.7, OBL-PKG-16): an OPEN row whose effect leaves one of `witnessed_from` between the registry's previous git version and now must carry this note in the row ({old}/{new} are the two effect values, escaped) plus a well-formed ev: citation; GATE-12 refuses the registry otherwise. Editing the effect cell of an open blocking row to `advisory` released the block with no strike, no discharge and no record. One prior version only (HEAD when the worktree differs, else the version before the last commit touching the file); a tightening needs no witness.",
     "spec_kinds": [
       "feature",
       "audit",
@@ -979,7 +1096,7 @@
       "probe",
       "remediation"
     ],
-    "$spec_kinds_comment": "gate-12 --kind: 'feature' is refused while a blocks-new-feature-work row is open; audit/fix/probe are the discharge paths and must --ref the open obligation they discharge. 'remediation' (F-53, v0.7.2) is the category for repairing a defect a prior run shipped: it discharges no blocker, so its --ref must resolve to a RECORDED DEFECT (PARK/VF/DEF-plan/CV id, or a registry row) somewhere in runs/ or the registry — the same shape of proof, pointed at the thing that justifies the work. New capability under a remediation flag is a G1 review refusal, not a mechanical one.",
+    "$spec_kinds_comment": "gate-12 --kind: 'feature' is refused while a blocks-new-feature-work row is open; audit/fix/probe are EXEMPT from the block and must --ref an open blocking obligation (engine/F-129: a reference is not a discharge — an audit can discharge the row it names, a probe or a fix only works under it; the row stays open until its own discharge condition is met). 'remediation' (F-53, v0.7.2) is the category for repairing a defect a prior run shipped: it discharges no blocker, so its --ref must resolve to a RECORDED DEFECT (PARK/VF/DEF-plan/CV id, or a registry row) somewhere in runs/ or the registry — the same shape of proof, pointed at the thing that justifies the work. New capability under a remediation flag is a G1 review refusal, not a mechanical one.",
     "$scope_comment": "stops at whitespace OR ')': '(scope: *)' is scope '*', not '*)' — the greedy \\S+ let a planted blocks-install row slip past the installer in the wiring test",
     "$row_start_comment": "matches ANY letter-prefixed id-shaped first cell (OBL-, CV-, G-, REQ-...), not only OBL-: a registry whose rows the schema cannot read must fail LOUDLY, never parse as empty (review FR-1 — frisbii's 5-column G-nn table read as an empty registry and gate-12 went green-because-empty)"
   },
@@ -1010,7 +1127,7 @@
     "$reverse_comment": "PF-b (pilot #2, v0.6.0): check_parity was one-directional — engine-ahead-of-docs was invisible ([WOW:migrate] absent from LANES.md and the router). lane_docs must each document every commit-trailer kind's doc_literal; router_locations is a fallback list (package repo uses CLAUDE-WOW-SECTION.md, installed repos the CLAUDE.md wow section)."
   },
   "verify_lint": {
-    "$comment": "F-9 (v0.6.2): five idioms that each shipped a real inert Verify in pilot #1's run 260821-frisbii-ops-r1. A match is a GATE-13 failure unless the row carries the accept marker with a reason — accepting one deliberately and VISIBLY. A lint cannot catch the next vacuous idiom; that is what the Non-vacuity column is for. Python-regex flavor; consumed by gates.py only.",
+    "$comment": "F-9 (v0.6.2): five idioms that each shipped a real inert Verify in one pilot run (advisor/F-211: a shipped file names no consumer run id — it resolves to nothing in any other repository). A match is a GATE-13 failure unless the row carries the accept marker with a reason — accepting one deliberately and VISIBLY. A lint cannot catch the next vacuous idiom; that is what the Non-vacuity column is for. Python-regex flavor; consumed by gates.py only.",
     "idioms": {
       "credential-default-expansion": "(?=.*\\$\\{[^}]*(?<![A-Za-z])(?:PW(?![A-Za-z])|PASS(?:WORD|WD)?(?![A-Za-z])|SECRETS?(?![A-Za-z])|TOKENS?(?![A-Za-z])|CREDS?(?:ENTIALS?)?(?![A-Za-z]))[^}]*(?::?-|:?=)[^}]*\\})(?=.*\\b(?:echo|printf)\\b)",
       "$credential_comment": "platform/F-69 (v0.7.3): ${V-w}/${V:-w}/${V=w}/${V:=w} all return the VALUE when the variable is set — which is exactly the state a residue probe detects, so the disclosure fires on the only path where the probe says anything. Shipped twice in one consuming repo, both times from the fix for the previous finding in the same family. Safe forms named in the message: ${V+w} and ${#V}. lint-ok with a reason stays the visible escape; there is deliberately NO backtick exemption — Verify cells carry backticked commands as their standard shape, and a mention rule here would make the lint vacuous on every real plan (ADV-10). ADV-R9-11 (R9) + ADV-R10-06 (R9b): EVERY token is letter-bounded on both sides — bare substrings matched inside ${PWD:-…}, ${TOKENIZER_MODEL:-…}, ${CREDIT_LIMIT:-…}, ${PASSENGER_COUNT:-…} and the lint claimed each was a credential; PASSWORD/PASSWD/SECRETS/TOKENS/CREDENTIALS still match, COMPASS/XPASS/TOKENIZER/CREDIT/PASSENGER do not.",
@@ -1024,7 +1141,7 @@
     "accept_marker": "lint-ok:"
   },
   "pii_scan": {
-    "$comment": "frisbii PII composition (v0.6.4): capture-whole + widened scope committed 159 third-party customer records with every gate green — the framework had a rule about what must be captured and none about what may be committed. GATE-14 scans STAGED files under a run's evidence path for populated personal-data field names. Heuristic by design; the escape marker makes a deliberate capture possible and VISIBLE, and P3's declared-trim convention keeps the scrubbed capture honest.",
+    "$comment": "frisbii PII composition (v0.6.4): capture-whole + widened scope committed 159 third-party customer records with every gate green — the framework had a rule about what must be captured and none about what may be committed. GATE-14 scans STAGED files under a run's evidence path for populated personal-data field names. Heuristic by design; the escape markers (one line: accept_line_marker; a whole deliberate capture: accept_marker) make an exception possible and VISIBLE, and P3's declared-trim convention keeps the scrubbed capture honest.",
     "paths": [
       "runs/*/evidence/*",
       "runs/*/evidence/**"
@@ -1052,7 +1169,42 @@
       "card_number"
     ],
     "field_pattern": "(?i)[\"']?({field})[\"']?\\s*[:=]\\s*[\"']?[^\"',}}\\s]",
-    "accept_marker": "pii-ok:"
+    "accept_marker": "pii-ok:",
+    "accept_line_marker": "pii-ok-line:",
+    "$accept_line_marker_comment": "engine/F-158 (v0.7.7): the only exit from a false refusal was the FILE-wide marker, and a file marked to pass one placeholder also passes any real address in it. `pii-ok-line: <reason>` on a line exempts THAT LINE only; the file-wide marker is unchanged (a deliberate whole capture). Neither string contains the other.",
+    "segment_start_fields": [
+      "zip",
+      "dob",
+      "ssn",
+      "iban"
+    ],
+    "inside_lowercase_word": "^[a-z][a-z]$",
+    "$segment_comment": "platform/F-108 (v0.7.7): field_pattern has no boundary before the field name, and for the LONG names that is the point — the substring match is what catches billing_address, emailAddress, customerEmail, home_phone, telephone (a plain word boundary would lose every one of them). For the SHORT names listed here it matched inside ordinary words: `unzip: yes`, `gzip=on`, `adobe: x`. A listed field is skipped when the character before it and its own first character are both lowercase letters (inside_lowercase_word, applied to that two-character window) — `user_zip`, `userZip`, `ZIP`, `USERZIP` and a line-leading `zip` are still hits. Residual, accepted: a lowercase concatenation of a short field (`homezip:`) is not seen.",
+    "value_token": "^[^\\s\"',}]+",
+    "value_exemptions": [
+      {
+        "name": "variable or template reference",
+        "fields": "*",
+        "pattern": "^(?:\\$|\\{\\{)"
+      },
+      {
+        "name": "address on a reserved top-level domain",
+        "fields": [
+          "email",
+          "e_mail"
+        ],
+        "pattern": "^[^@\\s]+@(?:[A-Za-z0-9-]+\\.)*(?:invalid|test|localhost|example)$"
+      },
+      {
+        "name": "network address",
+        "fields": [
+          "address"
+        ],
+        "pattern": "^(?:[A-Za-z][A-Za-z0-9+.-]*://\\S+|(?:[0-9]{1,3}\\.){3}[0-9]{1,3}(?::[0-9]{1,5})?(?:/[0-9]{1,2})?|\\[[0-9A-Fa-f:.]+\\](?::[0-9]{1,5})?|[A-Za-z0-9.-]+:[0-9]{1,5})$"
+      }
+    ],
+    "$value_exemptions_comment": "platform/F-108 + engine/F-158 (v0.7.7): a field is POPULATED WITH PERSONAL DATA only when its value could be personal data. Each entry applies to the listed fields ('*' = all) and is searched against the value token (value_token, read from the first value character). (1) a value that starts as a variable/template reference (`$VAR`, `${{ vars.X }}`, `{{ .Values.mail }}`) is a pointer, not data — MIMIR_ADDRESS: ${{ … }} was refused. (2) an e-mail address whose domain ends in a TLD reserved by RFC 2606/6761 (.invalid .test .localhost .example, or the bare label) cannot belong to a person — a scratch committer `u1-plant@invalid` was refused. example.com/.org/.net are deliberately NOT exempt: they are what a fixture uses to stand in for real data, and the gate's own negative test does. (3) an `address` whose value is a URL, an IPv4/bracketed-IPv6 address or host:port is a network address (LISTEN_ADDRESS=0.0.0.0:80, ip_address: 10.0.0.1). Residual, stated: a non-personal literal under a personal-looking key (SMTP_EMAIL: bot) is still refused — mark the line.",
+    "$field_pattern_comment": "Consumed per field name; group 1 is the field. The value side requires one non-quote, non-space character, so an emptied field (\"email\": \"\") is a declared trim and passes."
   },
   "feedback": {
     "$comment": "FORMATS §13. F-37 (v0.6.4): the log kept pace and the write-up doc did not, twice, with the first occurrence predicting the second. gate-7 --p5 reconciles them — ONLY when the log exists, so repos without a feedback log carry no burden. A logged F-nn owes a write-up (an 'F-nn' heading or a findings/F-nn.md) under the upstream dir before publish.",

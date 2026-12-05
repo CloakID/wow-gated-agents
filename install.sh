@@ -2,7 +2,12 @@
 # WoW v2 per-repo installer. Idempotent — re-run to upgrade.
 #
 #   install.sh <target-repo>        install or upgrade
-#   install.sh --check <target>     report drift, change nothing
+#   install.sh --check <target>     report drift, change nothing; when the
+#                                   engine differs, preview which sweep gates
+#                                   change verdict under the package engine
+#   install.sh --force-package ...  overwrite/delete package-owned files that
+#                                   were modified locally since install (a
+#                                   plain install REFUSES and lists them)
 #   install.sh --source <dir> ...   canonical package to install from
 #                                   (defaults to the repo holding this script)
 #
@@ -29,16 +34,19 @@ CHECK=0
 TARGET=""
 
 FORCE_SECTION=0
+FORCE_PACKAGE=0
+ENGINE_DRIFT=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --check)  CHECK=1; shift ;;
     --source) SOURCE="$(cd "$2" && pwd)"; shift 2 ;;
     --force-section) FORCE_SECTION=1; shift ;;   # DEV-R9-01: overwrite a locally-edited CLAUDE.md section
-    -h|--help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --force-package) FORCE_PACKAGE=1; shift ;;   # engine/F-136: overwrite locally-modified package files
+    -h|--help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) TARGET="$1"; shift ;;
   esac
 done
-[ -z "$TARGET" ] && { echo "usage: install.sh [--check] [--source <dir>] <target-repo>" >&2; exit 2; }
+[ -z "$TARGET" ] && { echo "usage: install.sh [--check] [--force-section] [--force-package] [--source <dir>] <target-repo>" >&2; exit 2; }
 TARGET="$(cd "$TARGET" 2>/dev/null && pwd)" || { echo "no such target" >&2; exit 2; }
 git -C "$TARGET" rev-parse --git-dir >/dev/null 2>&1 || { echo "target is not a git repo" >&2; exit 2; }
 
@@ -241,8 +249,8 @@ copy_as() { # copy_as <source-relative> <target-relative>
   # repo re-runs its own installer), not an error.
   if [ "$src" -ef "$dst" ]; then say "ok       $rel (source is target)"; return 0; fi
   if [ "$CHECK" -eq 1 ]; then
-    if [ ! -e "$dst" ]; then drift "MISSING  $rel"
-    elif ! diff -rq "$src" "$dst" >/dev/null 2>&1; then drift "DRIFTED  $rel"
+    if [ ! -e "$dst" ]; then drift "MISSING  $rel"; ENGINE_DRIFT=1
+    elif ! diff -rq "$src" "$dst" >/dev/null 2>&1; then drift "DRIFTED  $rel"; ENGINE_DRIFT=1
     else say "ok       $rel"; fi
     [ -d "$src" ] && check_extra "$1" "$2"
   else
@@ -279,6 +287,119 @@ check_extra() { # check_extra <source-relative-dir> <target-relative-dir>
 }
 
 echo "WoW v2 $( [ "$CHECK" -eq 1 ] && echo check || echo install ): $SOURCE -> $TARGET"
+
+# 0. drift refusal (engine/F-136, OBL-PKG-12) — BEFORE the first write. The
+# installer overwrote a package-owned file a consumer had edited (a PO-approved
+# playbook change, filed upstream) with the one line "wrote docs/process", and
+# deleted consumer files under package directories with "removed". The digest
+# manifest written at the previous install says what THAT install wrote: a file
+# whose content differs from its recorded digest AND from what this install
+# would write is a local modification, and a tracked file in a package
+# directory that neither the manifest nor the package knows is a local file.
+# Both are listed; a plain install refuses; --force-package goes ahead.
+LOCAL_MODS=""
+# PO ruling 2026-12-04 (A17 walked): the same refusal on a FIRST install. With
+# no manifest and no engine in the target, a file that already stands in a
+# package directory is the project's own — a brownfield repo with its own
+# docs/process/ lost those files to the prune (an untracked one for good) with
+# one "removed" line. Listed and refused like a local modification.
+FIRST_INSTALL=0
+[ -n "$DIGEST_MANIFEST" ] && ! [ -f "$TARGET/$DIGEST_MANIFEST" ] && ! [ -f "$TARGET/scripts/wow/gates.py" ] && FIRST_INSTALL=1
+if [ -n "$DIGEST_MANIFEST" ] && ! [ "$SOURCE" -ef "$TARGET" ] && { [ -f "$TARGET/$DIGEST_MANIFEST" ] || [ "$FIRST_INSTALL" -eq 1 ]; }; then
+  cat > "$PYTMP" <<'PY'
+import hashlib, json, os, subprocess, sys
+target, man, src = sys.argv[1:4]
+first = len(sys.argv) > 4 and sys.argv[4] == "1"
+try:
+    rec = {} if first else (json.load(open(os.path.join(target, man))).get("digests") or {})
+    I = json.load(open(os.path.join(src, "scripts", "wow", "formats.json")))["install"]
+except Exception as e:
+    print("UNREADABLE %s (%s)" % (man, e)); raise SystemExit(0)
+sha = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()
+def src_of(rel):
+    # GATES-SPEC.md is root-sourced and installs under scripts/wow/
+    if rel in I["engine_files"] and rel.endswith("/GATES-SPEC.md"):
+        cand = os.path.join(src, os.path.basename(rel))
+        if os.path.isfile(cand):
+            return cand
+    return os.path.join(src, rel)
+for rel in sorted(rec):
+    p = os.path.join(target, rel)
+    if not os.path.isfile(p):
+        continue                      # deleted locally: the install restores it, nothing is lost
+    cur = sha(p)
+    if cur == rec[rel]:
+        continue                      # as installed: a plain upgrade
+    sp = src_of(rel)
+    if os.path.isfile(sp):
+        if sha(sp) != cur:
+            print("M %s" % rel)       # differs from the recorded AND the incoming version
+    else:
+        print("D %s" % rel)           # modified here, dropped by the package: would be deleted
+try:
+    tracked = subprocess.check_output(["git", "-C", target, "ls-files", "--"] + list(I["engine_dirs"]),
+                                      stderr=subprocess.DEVNULL).decode().split("\n")
+except Exception:
+    tracked = []
+for rel in sorted(t for t in tracked if t):
+    if rel in rec or os.path.isfile(os.path.join(src, rel)) or not os.path.isfile(os.path.join(target, rel)):
+        continue
+    print("X %s" % rel)               # a tracked local file in a package directory: prune would delete it
+if first:
+    # every file already standing where the package writes: tracked, untracked
+    # or git-ignored (ADV-R20-02: nothing there can be the package's before a
+    # first install, and an ignored file is as unrecoverable as an untracked one)
+    found = [rel for rel in I["engine_files"] if os.path.isfile(os.path.join(target, rel))]
+    for d in I["engine_dirs"]:
+        for root, _dirs, files in os.walk(os.path.join(target, d)):
+            for f in files:
+                found.append(os.path.relpath(os.path.join(root, f), target))
+    seen = set(t for t in tracked if t)
+    for rel in sorted(set(found)):
+        sp = src_of(rel)
+        if os.path.isfile(sp):
+            if sha(sp) != sha(os.path.join(target, rel)):
+                print("N %s" % rel)   # the package installs its own file at this path: overwrite
+        elif rel not in seen:
+            print("X %s" % rel)       # not tracked: the prune would delete it for good
+PY
+  LOCAL_MODS="$(python3 "$PYTMP" "$TARGET" "$DIGEST_MANIFEST" "$SOURCE" "$FIRST_INSTALL")"
+elif [ -n "$DIGEST_MANIFEST" ] && [ -f "$TARGET/scripts/wow/gates.py" ] && ! [ "$SOURCE" -ef "$TARGET" ]; then
+  say "note     no $DIGEST_MANIFEST in the target (installed before v0.7.5): a local edit to a package file cannot be told from an older package version, so package files are overwritten as before — the manifest written now arms the refusal for the next upgrade (engine/F-136)"
+fi
+if [ -n "$LOCAL_MODS" ]; then
+  mods_list() { # one line per finding, in words
+    printf '%s\n' "$LOCAL_MODS" | while IFS= read -r ln; do
+      case "$ln" in
+        "M "*) echo "modified since install: ${ln#M }" ;;
+        "D "*) echo "modified since install: ${ln#D } (no longer in the package — the install would DELETE it)" ;;
+        "X "*) echo "local file in a package directory: ${ln#X } (not in the package — the install would DELETE it)" ;;
+        "N "*) echo "your own file where the package installs one: ${ln#N } (the install would OVERWRITE it)" ;;
+        *)     echo "$ln" ;;
+      esac
+    done
+  }
+  if [ "$CHECK" -eq 1 ]; then
+    mods_list | while IFS= read -r ln; do say "LOCAL    $ln"; done
+    if [ "$FIRST_INSTALL" -eq 1 ]; then
+      say "         (a plain install REFUSES while these stand: this would be a FIRST install and these are the project's own files — move them out of the package directories; --force-package overwrites/deletes them. engine/F-136)"
+    else
+      say "         (a plain install REFUSES while these stand: each is an upstream finding to file — keep a copy — or an edit to revert; --force-package overwrites/deletes them. engine/F-136)"
+    fi
+    DRIFT=1
+  elif [ "$FORCE_PACKAGE" -eq 1 ]; then
+    mods_list | while IFS= read -r ln; do say "forced   $ln — overwritten/deleted by --force-package (engine/F-136)"; done
+  else
+    echo "  REFUSED before writing anything: package-owned path(s) carry local changes this install would destroy (engine/F-136, OBL-PKG-12):" >&2
+    mods_list | sed 's/^/           /' >&2
+    if [ "$FIRST_INSTALL" -eq 1 ]; then
+      echo "           Nothing was written. This is a FIRST install and these files are the project's own: the package owns docs/process/ and scripts/wow/ — move them elsewhere (e.g. docs/project-process/) and re-run. To overwrite/delete them anyway, re-run with --force-package." >&2
+    else
+      echo "           Nothing was written; the files are listed, not lost. Each is either an upstream finding (file it — docs/pilot-feedback.md — and keep a copy outside the package directories) or an edit to revert (git checkout -- <path>). To overwrite/delete them anyway, re-run with --force-package." >&2
+    fi
+    exit 6
+  fi
+fi
 
 # 1. process docs and engine, per install.engine_dirs / install.engine_files
 for d in "${ENGINE_DIRS[@]}"; do copy "$d"; done
@@ -341,7 +462,7 @@ if [ ! -e "$TARGET/$CONFIG_FILE" ]; then
   "\$mapping_note": "check YOUR Jira hierarchy before trusting 'task': standard projects usually want 'Subtask' — a premium multi-level hierarchy wants 'Task' (prodsim/F-61)",
   "merge_to_main": "pr",
   "archive": { "mode": "move", "path": "runs/archive/" },
-  "\$optional_keys": "requirement_id, probe_command_pattern, main_branch, run_base, jira.scope, jira.status_conventions, legacy_freeze_exclude, status_extensions — each defaults sanely when absent; scripts/wow/GATES-SPEC.md §Config keys says what each does (DEV-R9-08)"
+  "\$optional_keys": "requirement_id, probe_command_pattern, main_branch, run_base, jira.scope, jira.status_conventions, legacy_freeze_exclude, status_extensions, run_staged_scope_extra, orch_classification, package_integrity_check, enforcement_layer_check — each defaults sanely when absent; scripts/wow/GATES-SPEC.md §Config keys says what each does and is the complete list (DEV-R9-08, engine/F-134)"
 }
 CFG
     say "wrote    $CONFIG_FILE (template — set the Jira project key)"
@@ -614,12 +735,192 @@ if [ -n "$MISSING_SRC" ]; then
   [ "$CHECK" != "1" ] && echo "NOTE: this fired AFTER the pre-write check — a file vanished mid-install; the target may be partial" >&2
   exit 5
 fi
+# prodsim/F-117 (v0.7.7): an upgrade grades artifacts written under the OLD
+# rules by the NEW ones, and the first anyone heard of it was a red sweep after
+# the install was committed. --check now previews it: on a scratch clone of the
+# target's HEAD (nothing in the target is touched) the sweep runs once under
+# the INSTALLED engine and once under the PACKAGE engine, and every gate whose
+# verdict changes is named with its first failure lines. Only when the engine
+# actually differs; parity is not compared (a scratch clone has no hooks).
+if [ "$CHECK" -eq 1 ] && [ "$ENGINE_DRIFT" -eq 1 ] && [ -x "$TARGET/scripts/wow/gates.sh" ] \
+   && git -C "$TARGET" rev-parse --verify --quiet HEAD >/dev/null 2>&1; then
+  PREVIEW="$(mktemp -d)"
+  # ADV-R16-04 (v0.7.7 R16b): a plain clone carries ONE local branch — the
+  # checked-out one — and turns every other branch of the target into
+  # `origin/<name>`. `gate-2 --close` reads `wow/<run>/base`, gate-7 the run
+  # refs and the main branch: both engines were run in a ref environment the
+  # product repo does not have, and the preview printed "PASS now" for a close
+  # form that is FAIL in the repo the operator is standing in. The scratch copy
+  # now carries the target's refs under their OWN names: the clone's `origin`
+  # (the target path — its tracking refs exist nowhere in the target) is
+  # removed, then every local branch, tag and remote-tracking ref of the target
+  # is fetched to the same name. The copy's ref list is then COMPARED with the
+  # target's; when they differ nothing is previewed and the block says which
+  # refs could not be reproduced — a verdict from another ref environment is
+  # not a preview. Reads only: the target is the fetch SOURCE, nothing in it is
+  # written (no worktree, no ref, no config).
+  preview_refs() {  # preview_refs <repo dir> — "<refname> <sha>" per branch / tag / remote-tracking ref
+    git -C "$1" for-each-ref --format='%(refname) %(objectname)' refs/heads refs/tags refs/remotes 2>/dev/null | sort
+  }
+  PREVIEW_OK=0; PREVIEW_REFS_BAD=""
+  if git clone -q --shared "$TARGET" "$PREVIEW/t" >/dev/null 2>&1 && [ -f "$PREVIEW/t/scripts/wow/gates.sh" ]; then
+    PREVIEW_OK=1
+    git -C "$PREVIEW/t" remote remove origin >/dev/null 2>&1 || true
+    git -C "$PREVIEW/t" fetch -q --update-head-ok "$TARGET" \
+      '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' '+refs/remotes/*:refs/remotes/*' >/dev/null 2>&1 || true
+    preview_refs "$TARGET" > "$PREVIEW/refs.target.txt"
+    preview_refs "$PREVIEW/t" > "$PREVIEW/refs.copy.txt"
+    if ! cmp -s "$PREVIEW/refs.target.txt" "$PREVIEW/refs.copy.txt" \
+       || [ "$(git -C "$TARGET" rev-parse HEAD 2>/dev/null)" != "$(git -C "$PREVIEW/t" rev-parse HEAD 2>/dev/null)" ]; then
+      PREVIEW_REFS_BAD="$(cat "$PREVIEW/refs.target.txt" "$PREVIEW/refs.copy.txt" | sort | uniq -u | cut -d' ' -f1 | sort -u | head -4 | tr '\n' ' ')"
+      [ -n "$PREVIEW_REFS_BAD" ] || PREVIEW_REFS_BAD="HEAD "
+    fi
+  fi
+  if [ "$PREVIEW_OK" -eq 1 ] && [ -n "$PREVIEW_REFS_BAD" ]; then
+    say "upgrade impact (prodsim/F-117): NOT previewed — the scratch copy could not reproduce the target's refs (first that differ: ${PREVIEW_REFS_BAD% }). The gates read run branches (wow/<run>/base, wow/<run>/int) and the main branch; a verdict taken in another ref environment would not be this repo's, so none is printed. Run the forms in the repo itself after installing on a branch, and read INSTALL.md's what-goes-red table (ADV-R16-04)"
+  elif [ "$PREVIEW_OK" -eq 1 ]; then
+    # DEV-R15-01 (v0.7.7 R15b): the preview compared the PASS/FAIL verdict of
+    # the two sweeps only, and said "no gate changes verdict" for a repo whose
+    # in-flight run went red at `gate-2 --close` three steps later — (1) a
+    # close form is legitimately red mid-run, so FAIL→FAIL hid a NEW refusal;
+    # (2) the close / gate-open forms behind most INSTALL rows were never run.
+    # Now: for every ACTIVE run (runs/<id>/PLAN.md; at most PREVIEW_RUN_CAP)
+    # the forms below run under both engines, and what is compared is the
+    # refusal LINES — a line the package engine prints and the installed one
+    # does not is reported whether or not the verdict moves. The block ends by
+    # naming what was and was not previewed.
+    PREVIEW_RUN_CAP=5
+    PREVIEW_RUNS=""; PREVIEW_RUNS_N=0; PREVIEW_RUNS_SKIPPED=0
+    for pd in "$PREVIEW/t"/runs/*/; do
+      [ -f "${pd}PLAN.md" ] || continue
+      rid="$(basename "$pd")"
+      case "$rid" in archive|quick|debug) continue ;; esac
+      if [ "$PREVIEW_RUNS_N" -ge "$PREVIEW_RUN_CAP" ]; then PREVIEW_RUNS_SKIPPED=$((PREVIEW_RUNS_SKIPPED+1)); continue; fi
+      PREVIEW_RUNS="$PREVIEW_RUNS $rid"; PREVIEW_RUNS_N=$((PREVIEW_RUNS_N+1))
+    done
+    preview_form() {  # preview_form <old|new> <label> <gates.sh args…>
+      local tag="$1" label="$2" rc; shift 2
+      echo "@@FORM $label" >> "$PREVIEW/$tag.forms.txt"
+      ( cd "$PREVIEW/t" && bash scripts/wow/gates.sh "$@" ) >> "$PREVIEW/$tag.forms.txt" 2>&1; rc=$?
+      echo "@@RC $rc" >> "$PREVIEW/$tag.forms.txt"
+    }
+    preview_forms() {  # every per-run and registry form, under the engine now in the scratch clone
+      local tag="$1" r
+      : > "$PREVIEW/$tag.forms.txt"
+      preview_form "$tag" "gate-12 --kind feature" gate-12 --kind feature
+      for r in $PREVIEW_RUNS; do
+        preview_form "$tag" "gate-2 --close --run $r" gate-2 --close --run "$r"
+        preview_form "$tag" "gate-8 --run $r" gate-8 --run "$r"
+        preview_form "$tag" "gate-13 --run $r" gate-13 --run "$r"
+        preview_form "$tag" "gate-9 --gate G4 --run $r" gate-9 --gate G4 --run "$r"
+      done
+    }
+    ( cd "$PREVIEW/t" && bash scripts/wow/gates.sh sweep ) > "$PREVIEW/old.txt" 2>&1
+    ( cd "$PREVIEW/t" && bash scripts/wow/gates.sh sweep --p5 ) > "$PREVIEW/old-p5.txt" 2>&1
+    preview_forms old
+    for d in "${ENGINE_DIRS[@]}"; do
+      [ -d "$SOURCE/$d" ] && { rm -rf "$PREVIEW/t/$d"; mkdir -p "$PREVIEW/t/$d"; cp -R "$SOURCE/$d/." "$PREVIEW/t/$d/"; }
+    done
+    for f in "${ENGINE_FILES[@]}"; do
+      case "$f" in
+        */GATES-SPEC.md) [ -f "$SOURCE/$(basename "$f")" ] && cp "$SOURCE/$(basename "$f")" "$PREVIEW/t/$f" ;;
+        *)               [ -f "$SOURCE/$f" ] && cp "$SOURCE/$f" "$PREVIEW/t/$f" ;;
+      esac
+    done
+    ( cd "$PREVIEW/t" && bash scripts/wow/gates.sh sweep ) > "$PREVIEW/new.txt" 2>&1
+    ( cd "$PREVIEW/t" && bash scripts/wow/gates.sh sweep --p5 ) > "$PREVIEW/new-p5.txt" 2>&1
+    preview_forms new
+    cat > "$PYTMP" <<'PY'
+import re, sys
+def parse(path):
+    verdict, msgs, cur = {}, {}, None
+    for ln in open(path, encoding="utf-8", errors="replace"):
+        m = re.match(r"^(PASS|FAIL) (\S+)\s*$", ln)
+        if m:
+            cur = m.group(2); verdict[cur] = m.group(1); msgs[cur] = []
+        elif cur and ln.startswith("     ") and ln.strip():
+            msgs[cur].append(ln.strip())
+    return verdict, msgs
+def parse_forms(path):
+    # DEV-R15-01: one block per directly-invoked form — "@@FORM <label>", the
+    # gate's own output, "@@RC <exit code>".
+    verdict, msgs, cur = {}, {}, None
+    for ln in open(path, encoding="utf-8", errors="replace"):
+        ln = ln.rstrip("\n")
+        if ln.startswith("@@FORM "):
+            cur = ln[7:]; msgs[cur] = []
+        elif ln.startswith("@@RC ") and cur:
+            verdict[cur] = "PASS" if ln[5:].strip() == "0" else "FAIL"; cur = None
+        elif cur and ln.strip():
+            msgs[cur].append(re.sub(r"^GATE-[0-9]+: ", "", ln.strip()))
+    return verdict, msgs
+def norm(x):
+    return re.sub(r"\b[0-9a-f]{7,40}\b", "<sha>", re.sub(r"\s+", " ", x))
+def show(lines):
+    for x in lines[:3]:
+        print("               %s" % x[:300])
+    if len(lines) > 3:
+        print("               … %d more" % (len(lines) - 3))
+flips = reds = news = 0
+sets = [("under `sweep`", parse(sys.argv[1]), parse(sys.argv[3])),
+        ("under `sweep --p5`", parse(sys.argv[2]), parse(sys.argv[4])),
+        ("", parse_forms(sys.argv[5]), parse_forms(sys.argv[6]))]
+for label, (ov, om), (nv, nm) in sets:
+    for g in sorted(nv):
+        if g == "parity":
+            continue
+        name = ("%s %s" % (g, label)).strip()
+        lines = [x for x in nm[g] if not x.startswith("subject:")]
+        if nv[g] != ov.get(g):
+            flips += 1
+            if nv[g] == "FAIL":
+                reds += 1
+                print("WILL GO RED  %s: %s now, FAIL under the package engine — %d line(s):"
+                      % (name, ov.get(g, "not run"), len(lines)))
+                show(lines)
+            else:
+                print("will go green  %s: %s now, PASS under the package engine" % (name, ov.get(g, "not run")))
+        elif nv[g] == "FAIL":
+            # red under BOTH engines (a close form mid-run, an open defect): the
+            # verdict does not move, the REASONS may — a refusal line the
+            # installed engine does not print is what the run meets next.
+            seen = set(norm(x) for x in om.get(g, []))
+            fresh = [x for x in lines if norm(x) not in seen]
+            if fresh:
+                news += 1
+                print("STAYS RED, NEW REFUSAL  %s: FAIL now and FAIL under the package engine, "
+                      "with %d refusal line(s) the installed engine does not print (new, or "
+                      "reworded — read them):" % (name, len(fresh)))
+                show(fresh)
+if not flips and not news:
+    print("no gate changes verdict and no previewed form gains a refusal line — in the forms "
+          "listed under 'previewed' below; that is NOT 'nothing will go red'")
+elif reds or news:
+    print("a gate that WILL GO RED (or gains a refusal) grades artifacts written under the "
+          "installed version — decide BEFORE installing: fix forward, archive the closed run "
+          "(runs/archive/** is not re-graded), or record the gap in docs/GAPS.md")
+PY
+    say "upgrade impact (prodsim/F-117) — on a scratch clone of the target's HEAD carrying the target's branches, tags and remote-tracking refs under their own names (ADV-R16-04), installed engine vs package engine; refusal LINES are compared, not only verdicts (DEV-R15-01):"
+    python3 "$PYTMP" "$PREVIEW/old.txt" "$PREVIEW/old-p5.txt" "$PREVIEW/new.txt" "$PREVIEW/new-p5.txt" \
+      "$PREVIEW/old.forms.txt" "$PREVIEW/new.forms.txt" | sed 's/^/    /'
+    if [ -n "$PREVIEW_RUNS" ]; then
+      say "    previewed: sweep · sweep --p5 · gate-12 --kind feature · and for each active run ($(echo $PREVIEW_RUNS | sed 's/ /, /g')): gate-2 --close, gate-8, gate-13, gate-9 --gate G4"
+    else
+      say "    previewed: sweep · sweep --p5 · gate-12 --kind feature (no active run with a committed runs/<id>/PLAN.md — no close or plan form was run)"
+    fi
+    [ "$PREVIEW_RUNS_SKIPPED" -gt 0 ] && say "    NOT previewed: $PREVIEW_RUNS_SKIPPED further active run(s) beyond the first $PREVIEW_RUN_CAP"
+    say "    NOT previewed: uncommitted work · parity and the commit hooks (GATE-1, GATE-11, GATE-14 --staged) · gate-10 and gate-6 (they need Jira / probes) · gate-9 --gate G1|G2 · every --paths form · a close form on artifacts the run has not written yet (a walk, a reconciliation, a sign-off line) — INSTALL.md's what-goes-red table lists those rows; read it for the phase your run is in"
+  else
+    say "upgrade impact (prodsim/F-117): could not build a scratch clone of the target — not previewed"
+  fi
+  rm -rf "$PREVIEW"
+fi
 if [ "$CHECK" -eq 1 ]; then
   # DEV-R9-01: the epilogue used to say only "re-run install.sh" right under a
   # warning that re-running would lose lines — the last line a hurried reader
   # follows must not contradict the warning above it.
   [ "$DRIFT" -eq 0 ] && { echo "no drift"; exit 0; } \
-    || { echo "DRIFT FOUND — re-run install.sh to upgrade (a $CLAUDE_FILE section carrying local edits is refused with the would-be-lost lines shown; see above)"; exit 1; }
+    || { if [ -n "$LOCAL_MODS" ] && [ "$FIRST_INSTALL" -eq 1 ]; then echo "NOT INSTALLED — the project's own files stand in the package's directories (LOCAL lines above): a plain install is REFUSED before writing anything; move them elsewhere or run with --force-package to overwrite/delete them (ADV-R20-05)"; elif [ -n "$LOCAL_MODS" ]; then echo "DRIFT FOUND — a package file was modified locally since install (LOCAL lines above): a plain re-run is REFUSED before writing anything; move your change upstream or re-run with --force-package to discard it (DEV-R15-08)"; else echo "DRIFT FOUND — re-run install.sh to upgrade (a $CLAUDE_FILE section carrying local edits is refused with the would-be-lost lines shown; see above)"; fi; exit 1; }
 fi
 [ "$DRIFT" -eq 0 ] || { echo "install finished WITH ERRORS (see above)"; exit 1; }
 # DEV-R9-11: the run-base default chain ends at 'main'; on a repo whose default
