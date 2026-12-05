@@ -107,7 +107,13 @@ case "$RA_RC:$RA_OUT" in
   3:*"NOTHING WAS TESTED"*) echo "  ok   REJECTED: the probe switch left set does not read as a pass - it says so and exits non-zero (ADV-R23-05)"; PASS=$((PASS+1)) ;;
   *) echo "  FAIL run-all.sh with the probe switch set looked like a pass (rc=$RA_RC): $RA_OUT"; FAIL=$((FAIL+1)) ;;
 esac
-RA_OUT="$(TMPDIR=/nonexistent-wow-tmp WOW_TEST_TMPDIR_ONLY=1 bash "$WOW_DIR/tests/run-all.sh" 2>&1)"; RA_RC=$?
+# macOS run 2026-12-05: a TMPDIR that does not exist is no way to make mktemp
+# fail there - BSD mktemp falls back to the user's temp directory - so the
+# first cut of this probe was red on macOS for a run-all.sh that was right.
+# mktemp itself is made to fail: a stand-in first on PATH.
+RA_FAKE="$(mktemp -d)"; printf '#!/bin/sh\nexit 1\n' > "$RA_FAKE/mktemp"; chmod 755 "$RA_FAKE/mktemp"
+RA_OUT="$(PATH="$RA_FAKE:$PATH" WOW_TEST_TMPDIR_ONLY=1 bash "$WOW_DIR/tests/run-all.sh" 2>&1)"; RA_RC=$?
+rm -rf "$RA_FAKE"
 case "$RA_RC:$RA_OUT" in
   2:*"cannot create a temp directory"*) echo "  ok   REJECTED: run-all.sh stops when no temp directory can be made (C6)"; PASS=$((PASS+1)) ;;
   *) echo "  FAIL run-all.sh went on without a temp directory (rc=$RA_RC): $RA_OUT"; FAIL=$((FAIL+1)) ;;

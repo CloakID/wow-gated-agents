@@ -954,7 +954,9 @@ assert_rejects "a unit cannot claim reports/AM-01-verify.md either (platform/F-9
 # ---- platform/F-97 (v0.7.5): reads-vs-declarations — a clause pointing at nothing
 mkdir -p "$FIX/src"
 printf 'a\n' > "$FIX/src/a.py"
-( cd "$FIX" && git add src/a.py >/dev/null && git commit -qm "src [WOW:publish]" --no-verify )
+# src/a.py is tracked with this content since the top of the file: there is
+# nothing to commit, and git said so on stdout in the middle of the run.
+( cd "$FIX" && git add src/a.py >/dev/null && { git diff --cached --quiet || git commit -qm "src [WOW:publish]" --no-verify; } )
 plan <<'P'
 # PLAN — 260813-x-r1
 spec: docs/spec/SPEC-x-v1.md
