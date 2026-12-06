@@ -337,7 +337,7 @@
   ],
   "$citation_scan_exclude_comment": "GATE-3 and GATE-5 skip these. Negative-test fixtures contain deliberately broken citations and deliberately wrong statuses — that is their job. Scanning them makes every commit fail, and a gate that cries wolf is a gate someone disables. platform/F-65 (v0.7.3): runs/archive is excluded by DEFAULT — an archived run is a closed record graded under the vocabulary of its time, and an upgrade that re-grades it under a stricter one leaves the consumer with two wrong moves (rewrite history, or carry 492 permanent reds). The seam is THIS list only: the remediation resolver, gate-2 and gate-9 keep reading the archive. Archival is a P5 step, not an escape hatch (stated in P5). runs/.gate-log is the gates' own rejection telemetry: it QUOTES failing citations verbatim, so scanning it turns every logged refusal into a fresh claim (found by the F-68 arm reading its own error message back; v0.7.3).",
   "codebase_frontmatter": {
-    "$comment": "FORMATS §6, GATE-6. Freshness is git-only: fresh iff `git log <verified_against>..HEAD -- <paths>` is empty. No calendar component.",
+    "$comment": "FORMATS §6, GATE-6. Freshness is git-only: fresh iff `git diff --quiet <verified_against> HEAD -- <paths>` - the content under the mapped paths is unchanged. No calendar component.",
     "dir": "docs/codebase",
     "file": "docs/codebase/{area}.md",
     "required": [
@@ -466,7 +466,7 @@
       "dispatched_at_wave": {
         "required": false,
         "kind": "integer",
-        "$comment": "prodsim/F-104 (v0.7.5): `wave:` is where a unit's outputs first become available (what the F-58 input rule reads). A unit RE-DISPATCHED at a later boundary (P3 step 10 amendment) records that boundary here; its declared inputs may then come from any wave strictly below it, and the value must exceed wave:. advisor/F-202 + prodsim/F-126 + engine/F-139 (v0.7.7): a re-dispatched producer has TWO passes and GATE-8 tells them apart per PATH, not per unit — an output that already exists (tracked at HEAD or on wow/<run>/int) is a first-pass output and is available from wave:, so consumers that ran before the re-dispatch, or are cut at its boundary, keep reading it; a path of that unit that exists nowhere yet can only be written by the re-dispatch and is available from dispatched_at_wave: (ADV-R12-07's fail-safe reading, now confined to the case it was written for)."
+        "$comment": "prodsim/F-104 (v0.7.5): `wave:` is where a unit's outputs first become available (what the F-58 input rule reads). A unit RE-DISPATCHED at a later boundary (P3, branch & merge model: a re-dispatch) records that boundary here; its declared inputs may then come from any wave strictly below it, and the value must exceed wave:. advisor/F-202 + prodsim/F-126 + engine/F-139 (v0.7.7): a re-dispatched producer has TWO passes and GATE-8 tells them apart per PATH, not per unit — an output that already exists (tracked at HEAD or on wow/<run>/int) is a first-pass output and is available from wave:, so consumers that ran before the re-dispatch, or are cut at its boundary, keep reading it; a path of that unit that exists nowhere yet can only be written by the re-dispatch and is available from dispatched_at_wave: (ADV-R12-07's fail-safe reading, now confined to the case it was written for)."
       },
       "governs": {
         "required": false,
@@ -1120,16 +1120,16 @@
       "docs/process/*.md"
     ],
     "byte_ratchet": {
-      "docs/process/FORMATS.md": 54582,
-      "docs/process/LANES.md": 8610,
-      "docs/process/P0-GROUND.md": 1943,
-      "docs/process/P1-SPEC.md": 9774,
-      "docs/process/P2-PLAN.md": 14530,
-      "docs/process/P3-RUN.md": 31387,
-      "docs/process/P4-REPORT.md": 20062,
-      "docs/process/P5-PUBLISH.md": 7978,
-      "CLAUDE-WOW-SECTION.md": 5578,
-      "GATES-SPEC.md": 74652
+      "docs/process/FORMATS.md": 42512,
+      "docs/process/LANES.md": 5998,
+      "docs/process/P0-GROUND.md": 1935,
+      "docs/process/P1-SPEC.md": 7233,
+      "docs/process/P2-PLAN.md": 11366,
+      "docs/process/P3-RUN.md": 21828,
+      "docs/process/P4-REPORT.md": 14520,
+      "docs/process/P5-PUBLISH.md": 4612,
+      "CLAUDE-WOW-SECTION.md": 5319,
+      "GATES-SPEC.md": 57461
     },
     "literal_ratchet": {
       "scripts/wow/gates.py": {

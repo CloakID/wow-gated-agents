@@ -515,4 +515,31 @@ assert_rejects "model, real repository: a row struck and un-struck advisory is a
   "OBL-T-120: effect changed blocks-new-feature-work → advisory" gate-12 --kind feature
 rm -rf "$FIXM"
 
+# v0.7.8 part 2 - second fresh-context review of the walk (ADV-R24-02): a
+# registry deleted in one commit and written again is walked, not skipped.
+FIXM="$(setup_fixture_repo)"
+mrow blocks-new-feature-work "" "$FIXM"; mcommit "$FIXM" "row born blocking"
+( cd "$FIXM" && git rm -q docs/GAPS.md ) ; mcommit "$FIXM" "registry deleted"
+mkdir -p "$FIXM/docs"; mrow advisory "" "$FIXM"
+assert_rejects "a registry deleted in a commit and written again with the release is graded, not skipped (ADV-R24-02)" "$FIXM" \
+  "OBL-T-120: effect changed blocks-new-feature-work → advisory" gate-12 --kind feature
+printf '%s\n' "$HDR" > "$FIXM/docs/GAPS.md"
+assert_rejects "the same registry written again without the row: the row is gone (ADV-R24-02)" "$FIXM" \
+  "OBL-T-120: the row is gone from the registry" gate-12 --kind feature
+mrow blocks-new-feature-work "" "$FIXM"
+assert_accepts "the printed remedy works after a deleted registry: the row put back is clean (ADV-R24-02)" "$FIXM" gate-12 --kind fix --ref OBL-T-120
+rm -rf "$FIXM"
+FIXM="$(setup_fixture_repo)"
+mrow blocks-new-feature-work "" "$FIXM"; mcommit "$FIXM" "row born blocking"
+( cd "$FIXM" && git mv docs/GAPS.md docs/OLD-GAPS.md ); mcommit "$FIXM" "registry renamed away"
+printf '%s\n' "$HDR" > "$FIXM/docs/GAPS.md"
+assert_rejects "a registry renamed away and replaced by an empty one loses no open blocking row unseen (ADV-R24-02)" "$FIXM" \
+  "OBL-T-120: the row is gone from the registry" gate-12 --kind feature
+rm -rf "$FIXM"
+FIXM="$(setup_fixture_repo)"
+mrow advisory "" "$FIXM"
+assert_output "control: a registry with no commit at all is still not walked, and the verdict says so" "$FIXM" \
+  "has no committed version" gate-12 --kind feature
+rm -rf "$FIXM"
+
 finish

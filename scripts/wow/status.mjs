@@ -664,15 +664,15 @@ function auditTriggers(rs) {
     if (k.startsWith('$') || typeof cfgT !== 'object' || !cfgT.metric) continue;
     let value = null, note = notes[cfgT.derived_by] || null;
     if (cfgT.derived_by === 'orch') {
-      if (k in reported) { value = reported[k]; note = 'read from RUN-REPORT ## audit triggers (F-33)'; }
-      else if (k in archivedReported) { value = archivedReported[k]; note = 'read back from the ARCHIVED run\'s RUN-REPORT §audit triggers (platform/F-88)'; }
+      if (k in reported) { value = reported[k]; note = 'read from RUN-REPORT ## audit triggers'; }
+      else if (k in archivedReported) { value = archivedReported[k]; note = 'read back from the ARCHIVED run\'s RUN-REPORT §audit triggers'; }
       // DEV-R9-09 (v0.7.3 R9): on a repo with no run this diagnostic implied a
       // parse failure the operator should fix — rows-seen/parsed is only said
       // when there was a table to parse.
-      else if (scopeRun.length === 0) note = 'no ACTIVE run — the ORCH records it in RUN-REPORT §audit triggers at P4; archived runs are not re-derived (F-36)';
-      else if (atSectionsSeen === 0) note = `run has no RUN-REPORT ${t.report_section} section yet — the ORCH records it there at P4 (F-33)`;
-      else if (atSectionNoRows) note = `section present, 0 table rows — triggers are recorded as | AT-n | <int> | rows, not bullets (platform/F-87)`;
-      else note = `not parsed from the run RUN-REPORT ## audit triggers table (${atRowsSeen} data row(s) seen, ${atRowsParsed} parsed — a row parses when it starts within 3 spaces of column 0, the AT-id leads cell 1 and an integer leads cell 2; prodsim/F-74)`;
+      else if (scopeRun.length === 0) note = 'no ACTIVE run — the ORCH records it in RUN-REPORT §audit triggers at P4; archived runs are not re-derived';
+      else if (atSectionsSeen === 0) note = `run has no RUN-REPORT ${t.report_section} section yet — the ORCH records it there at P4`;
+      else if (atSectionNoRows) note = `section present, 0 table rows — triggers are recorded as | AT-n | <int> | rows, not bullets`;
+      else note = `not parsed from the run RUN-REPORT ## audit triggers table (${atRowsSeen} data row(s) seen, ${atRowsParsed} parsed — a row parses when it starts within 3 spaces of column 0, the AT-id leads cell 1 and an integer leads cell 2)`;
     }
     if (cfgT.derived_by === 'po') {
       // prodsim/F-87e (v0.7.4): F-33's own defect, fixed for orch and left in
@@ -680,9 +680,9 @@ function auditTriggers(rs) {
       // where the format asks for it (the RUN-REPORT audit-triggers table)
       // was invisible to the tool that reports triggers. A recorded po value
       // is read back; only an UNrecorded one awaits the PO.
-      if (k in reported) { value = reported[k]; note = 'PO ruling read from RUN-REPORT §audit triggers (recorded at G4; F-33/F-87e)'; }
-      else if (k in archivedReported) { value = archivedReported[k]; note = 'PO ruling read back from the ARCHIVED run\'s RUN-REPORT (platform/F-88)'; }
-      else if (atSectionNoRows) note = `section present, 0 table rows — a ruling is recorded as a | AT-n | <int> | row (platform/F-87)`;
+      if (k in reported) { value = reported[k]; note = 'PO ruling read from RUN-REPORT §audit triggers (recorded at G4)'; }
+      else if (k in archivedReported) { value = archivedReported[k]; note = 'PO ruling read back from the ARCHIVED run\'s RUN-REPORT'; }
+      else if (atSectionNoRows) note = `section present, 0 table rows — a ruling is recorded as a | AT-n | <int> | row`;
       else note = 'awaiting PO at G4 — a judgement, never derived';
     }
     if (k === 'AT-3') {
@@ -694,10 +694,10 @@ function auditTriggers(rs) {
       if (scopeRun.length) {
         value = scopeRun.reduce((a, r) => a + (r.blockedRoots || 0), 0);
         const rowsN = scopeRun.reduce((a, r) => a + (r.statuses.BLOCKED || 0), 0);
-        note = `${value} root blocker(s) across ${rowsN} BLOCKED row(s) — every BLOCKED(cascade:<src>) counts its source once, a plain BLOCKED row counts itself (engine/F-152)`;
+        note = `${value} root blocker(s) across ${rowsN} BLOCKED row(s) — every BLOCKED(cascade:<src>) counts its source once, a plain BLOCKED row counts itself`;
       }
-      else if (k in archivedReported) { value = archivedReported[k]; note = 'read back from the ARCHIVED run\'s RUN-REPORT §audit triggers (platform/F-88)'; }
-      else { value = null; note = 'not derived — no ACTIVE run; archived runs are not re-derived (F-36, platform/F-88)'; }
+      else if (k in archivedReported) { value = archivedReported[k]; note = 'read back from the ARCHIVED run\'s RUN-REPORT §audit triggers'; }
+      else { value = null; note = 'not derived — no ACTIVE run; archived runs are not re-derived'; }
     }
     if (k === 'AT-6' && !(k in reported)) {
       // v0.7.5 (PO trait, router-not-reader): the ORCH's context clears this
@@ -709,7 +709,7 @@ function auditTriggers(rs) {
         const r = scopeRun[scopeRun.length - 1];
         const c = resumeOf(read(rp(fill(F.runs_layout.handoff, { run_id: r.id })))).clears;
         if (c !== null) { value = c; note = 'read from HANDOFF ## resume `clears:` — the ORCH\'s own count of forced restarts inside a phase (self-reported; a phase entry in a new session is not a clear)'; }
-        else { value = null; note = 'HANDOFF `## resume` carries no `clears: <n>` line — the ORCH writes it before every delegation batch (FORMATS §8, v0.7.5); unrecorded is not zero, and GATE-7 refuses a publish without the row'; }
+        else { value = null; note = 'HANDOFF `## resume` carries no `clears: <n>` line — the ORCH writes it before every delegation batch (FORMATS §8); unrecorded is not zero, and GATE-7 refuses a publish without the row'; }
       } else if (k in archivedReported) { value = archivedReported[k]; note = 'read back from the ARCHIVED run\'s RUN-REPORT §audit triggers'; }
       else { value = null; note = 'no ACTIVE run'; }
     }
@@ -802,7 +802,7 @@ for (const ext of extPaths) {
     data.extensions[ext] = { section: val.section || ext, lines: val.lines.map(String) };
     if (swallowed.length) data.extensions[ext].note = `extension wrote ${swallowed.length} line(s) to stdout — captured, not rendered`;
   } catch (e) {
-    data.extensions[ext] = { error: `FAILED: ${e && e.message ? e.message : e} (reported, not swallowed — prodsim/F-84)` };
+    data.extensions[ext] = { error: `FAILED: ${e && e.message ? e.message : e} (reported, not swallowed)` };
   } finally {
     console.log = realLog;
   }
@@ -833,14 +833,14 @@ out.push(`  engine v${F.version} installed — newer? run install.sh --check fro
 // saying which branch either read. The deriver names its subject; when a live
 // run owns branches and the checkout is none of them, it says so.
 const curBranch = git('rev-parse', '--abbrev-ref', 'HEAD').trim();
-out.push(dim(`  derived from checkout: ${curBranch} — figures describe THIS branch only (prodsim/F-73)`));
+out.push(dim(`  derived from checkout: ${curBranch} — figures describe THIS branch only`));
 for (const r of data.runs) {
   if (r.branches && !r.hasReport) {
     const owned = git('branch', '--list', '--format=%(refname:short)').split('\n')
       .filter(b => b.includes(r.id)).map(b => b.trim());
     if (owned.length && !owned.includes(curBranch)) {
       out.push(`  ⚠ run ${r.id} lives on ${owned.join(', ')}; you are on '${curBranch}' — ` +
-        `the run's artifacts are NOT in these figures (prodsim/F-73)`);
+        `the run's artifacts are NOT in these figures`);
     }
   }
 }
@@ -849,9 +849,9 @@ else out.push(`  INCOMPLETE — missing: ${i.missing.join(', ')}`);
 if (i.untested.length) out.push(`  gates with NO negative test (inert-gate risk): ${i.untested.join(', ')}`);
 if (!i.wiringTest) out.push(`  NO wiring test — gate logic is proved, gate wiring is not`);
 out.push(`  hooks in ${i.hooksDir} ${dim('(' + i.hooksWhy + ')')}: ` +
-  Object.entries(i.hookState).map(([k, v]) => `${k}=${v}${v === 'FOREIGN' ? ' (a hook exists and it is not ours — a second installer clobbered the WoW hook; run `scripts/wow/gates.sh hooks --install`, it chains; prodsim/F-77)' : v === 'ABSENT' ? ' (no file — a fresh clone? run `scripts/wow/gates.sh hooks --install`)' : ''}`).join('  '));
+  Object.entries(i.hookState).map(([k, v]) => `${k}=${v}${v === 'FOREIGN' ? ' (a hook exists and it is not ours — a second installer clobbered the WoW hook; run `scripts/wow/gates.sh hooks --install`, it chains)' : v === 'ABSENT' ? ' (no file — a fresh clone? run `scripts/wow/gates.sh hooks --install`)' : ''}`).join('  '));
 if (i.modifiedSinceInstall && i.modifiedSinceInstall.length)
-  out.push(`  ⚠ ${i.modifiedSinceInstall.length} package-owned file(s) modified since install (content digest differs): ${i.modifiedSinceInstall.slice(0, 4).join(', ')}${i.modifiedSinceInstall.length > 4 ? ' …' : ''} — the ORCH routes each: a ${F.feedback.log} row (file it upstream) or restore the file; the next install refuses to overwrite it without --force-package (engine/F-154, engine/F-136)`);
+  out.push(`  ⚠ ${i.modifiedSinceInstall.length} package-owned file(s) modified since install (content digest differs): ${i.modifiedSinceInstall.slice(0, 4).join(', ')}${i.modifiedSinceInstall.length > 4 ? ' …' : ''} — the ORCH routes each: a ${F.feedback.log} row (file it upstream) or restore the file; the next install refuses to overwrite it without --force-package`);
 // platform/F-96 + prodsim/F-103 (v0.7.5): who classifies ORCH bookkeeping is a
 // config choice; the deriver names it so nobody is asked a question by surprise.
 out.push(dim(`  orch_classification: ${(CFG.orch_classification || 'verifier')} — ${(CFG.orch_classification || 'verifier') === 'po' ? 'the PO classifies ORCH amendments\' findings and DEV-ORCH per item' : 'a fresh-context verifier classifies ORCH bookkeeping; the PO may overrule by row at the gate (FORMATS §7)'}`));
@@ -881,21 +881,21 @@ out.push(B('Runs'));
 for (const rr of data.runs) {
   out.push(`  ${rr.id}${rr.branches ? dim('  branches: ' + rr.branches) : ''}`);
   out.push(`    position: ${rr.position}`);
-  if (rr.reviews !== null) out.push(`    reviews: ${rr.reviews} G2a round(s) recorded in PLAN.md (platform/F-97)`);
+  if (rr.reviews !== null) out.push(`    reviews: ${rr.reviews} G2a round(s) recorded in PLAN.md`);
   out.push(rr.resume !== null ? `    resume: ${rr.resume}  (clears: ${rr.clears === null ? 'UNRECORDED — write clears: <n> under ## resume' : rr.clears})`
-                              : `    resume: NO ## resume section in HANDOFF — a fresh ORCH has nowhere to restart from (FORMATS §8, v0.7.5)`);
+                              : `    resume: NO ## resume section in HANDOFF — a fresh ORCH has nowhere to restart from (FORMATS §8)`);
   if (rr.handbacks.reports) out.push(`    hand-backs: ${rr.handbacks.withHandback}/${rr.handbacks.reports} agent report(s) open with a ## hand-back carrying all four fields (GATE-15 grades the rest)`);
-  if (rr.handbacks.ungraded.length) out.push(`    hand-backs: ${rr.handbacks.ungraded.length} file(s) under orch/ carry no hand-back and are NOT graded as delegate reports: ${rr.handbacks.ungraded.slice(0, 8).join(', ')}${rr.handbacks.ungraded.length > 8 ? ' …' : ''} (an ORCH record needs none; advisor/F-210, prodsim/F-135)`);
+  if (rr.handbacks.ungraded.length) out.push(`    hand-backs: ${rr.handbacks.ungraded.length} file(s) under orch/ carry no hand-back and are NOT graded as delegate reports: ${rr.handbacks.ungraded.slice(0, 8).join(', ')}${rr.handbacks.ungraded.length > 8 ? ' …' : ''} (an ORCH record needs none)`);
   out.push(`    PLAN=${rr.hasPlan ? 'yes' : 'no'}  RUN-REPORT=${rr.hasReport ? 'yes' : 'no'}  ` +
     `reports=${rr.reports}  open constraints=${rr.constraintsOpen}`);
   const idbits = Object.entries(rr.ids).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`);
-  if (idbits.length) out.push(`    ${idbits.join('  ')}  (distinct ids MENTIONED in RUN-REPORT + HANDOFF — not a count of records; prodsim/F-115)`);
+  if (idbits.length) out.push(`    ${idbits.join('  ')}  (distinct ids MENTIONED in RUN-REPORT + HANDOFF — not a count of records)`);
   if (rr.missingReportSections.length)
     out.push(`    RUN-REPORT is missing section(s): ${rr.missingReportSections.join(', ')}`);
   if (rr.handoffOverLimit)
-    out.push(`    HANDOFF is ${rr.handoffLines} lines / ${rr.handoffBytes} bytes, over the ${F.runs_layout.handoff_max_lines}-line / ${F.runs_layout.handoff_max_bytes}-byte limit (advisory; long lines are not a shorter file — prodsim/F-122)`);
+    out.push(`    HANDOFF is ${rr.handoffLines} lines / ${rr.handoffBytes} bytes, over the ${F.runs_layout.handoff_max_lines}-line / ${F.runs_layout.handoff_max_bytes}-byte limit (advisory; long lines are not a shorter file)`);
   if (rr.handoffProblems.length)
-    out.push(`    HANDOFF structure: ${rr.handoffProblems.join('; ')} — missing from HANDOFF: if a rewrite dropped it, restore it from git; if it was never written, write it before the next delegation (advisory; advisor/F-207)`);
+    out.push(`    HANDOFF structure: ${rr.handoffProblems.join('; ')} — missing from HANDOFF: if a rewrite dropped it, restore it from git; if it was never written, write it before the next delegation (advisory)`);
 }
 if (!data.runs.length) out.push(dim('  none'));
 out.push('');
@@ -905,15 +905,15 @@ const l = data.lanes;
 out.push(`  quick: ${l.quick.length}` + (l.quick.filter(q => q.stale).length
   ? `  STALE STUBS: ${l.quick.filter(q => q.stale).map(q => q.slug).join(', ')}` : '')
   + (l.quick.filter(q => q.empty && q.cited.length).length
-  ? `  CITED (retain, not stale — platform/F-80): ${l.quick.filter(q => q.empty && q.cited.length).map(q => `${q.slug} by registry line ${q.cited.join('/')}`).join(', ')}` : '')
+  ? `  CITED (retain, not stale): ${l.quick.filter(q => q.empty && q.cited.length).map(q => `${q.slug} by registry line ${q.cited.join('/')}`).join(', ')}` : '')
   + (l.quick.filter(q => q.unreadable).length
-  ? `  UNREADABLE result sections (not graded, not stale — platform/F-62): ${l.quick.filter(q => q.unreadable).map(q => q.slug).join(', ')}` : ''));
+  ? `  UNREADABLE result sections (not graded, not stale): ${l.quick.filter(q => q.unreadable).map(q => q.slug).join(', ')}` : ''));
 out.push(`  debug: ${l.debugOpen.length} open, ${l.debugResolved} resolved`
-  + (l.debugBoth.length ? `  PHANTOM: ${l.debugBoth.join(', ')} present at BOTH the open and resolved paths — a rename restored as a deletion; delete the open copy (platform/F-81)` : ''));
+  + (l.debugBoth.length ? `  PHANTOM: ${l.debugBoth.join(', ')} present at BOTH the open and resolved paths — a rename restored as a deletion; delete the open copy` : ''));
 if (l.debugOpen.length && l.decisionSurface) {
   out.push(l.decisionPresent
-    ? `  decision surface: ${l.decisionSurface} (PO decides from this page, not from the records — prodsim/F-80)`
-    : `  NO decision surface: ${l.debugOpen.length} open record(s) and no ${l.decisionSurface} — the ORCH owes the PO a one-page classification request (LANES.md, prodsim/F-80)`);
+    ? `  decision surface: ${l.decisionSurface} (PO decides from this page, not from the records)`
+    : `  NO decision surface: ${l.debugOpen.length} open record(s) and no ${l.decisionSurface} — the ORCH owes the PO a one-page classification request (LANES.md)`);
 }
 out.push('');
 

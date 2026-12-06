@@ -458,7 +458,7 @@ assert_rejects "\`defer? TBD\` — a class with a placeholder behind it is a que
   "carry no PO decision: VF-U1-01" gate-2 --close --run 260813-x-r1
 po_row fix-iteration PO 'defer — pending PO'
 assert_rejects "…and so is \`defer — pending PO\` (ADV-R16-03)" "$FIXW" \
-  "ADV-R16-03" gate-2 --close --run 260813-x-r1
+  "before or after the word is not a decision" gate-2 --close --run 260813-x-r1
 for tier in po 'P.O.' 'Product Owner' '**po**'; do
   po_row defer "$tier" 'TBD'
   assert_rejects "a tier cell spelled \`$tier\` is PO-tier: its undecided row is refused (ADV-R16-03)" "$FIXW" \

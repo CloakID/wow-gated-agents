@@ -1,0 +1,56 @@
+# TRACE v0.7.8 part 2 — the context reduction (OBL-PKG-25's discharge condition)
+
+> **What this file is (PO ruling 2026-12-06):** the proof that the reduction lost no rule has three parts. (1) The table below: every rule that stood ONLY inside a provenance aside or an incident story in the old text, and where it stands now in plain rule text. (2) A scripted check, printed at the end: every backticked literal, gate id, audit-trigger id, section and step reference and registry id of each old file, looked up in the new file and in the rest of the loaded set. (3) Four fresh-context reviews that compared old and new sentence by sentence — `docs/reviews/REVIEW-v078-reduction-RED-R1.md`; their findings are fixed in the round. Old text: the last part-1 commit of v0.7.8. The origin notes themselves moved to `DESIGN-RATIONALE.md` (appendix, 586 entries, by file and old line).
+
+## 1. Rules lifted out of asides and stories
+
+Old line numbers are those of the old file. "→" gives the first words of the sentence that now states the rule.
+
+**`docs/process/FORMATS.md`** — L8 the slug cap lives only in `run_slug`'s quantifier and diagnostics derive it by probing → "The cap lives only in `run_slug`'s quantifier" · L9 → "`T07a` is a legal task id" · L10 the DEV-ORCH record's fields and "classified at the NEXT gate" → "or `DEV-ORCH-<nn>` for an ORCH-owned decision" · L10 → "the amendment's number IS the segment" · L10 the AM record's fields → "plan amendments `AM-<nn>`, recording date, decider" · L10 → "the last routes nowhere and MUST carry an `ev:`" · L10 and L62 → "the legacy run-scoped form without `U<n>` stays valid" (§1 and §5) · L27 → "use it when the evidence IS a person's decision" · L27 → "GATE-3 requires the Q/A form for an attest in" · L52 → "GATE-7 refuses one `VF-ORCH-<nn>` allocated by two delegate reports" · L62 → "A record is written, not mentioned" and "A record closed inside its own run adds `discharged:`" · L62 "fields as v0.3" pointed at a list in no version of the file → the four fields the block lists (PO ruling) · L83 → "What the counter counts: the bound is per failure" (the whole paragraph, with "after two `spent` the residual is a park") · L87 → "`resume` — the restart point: wave, next step, delegations" and "An absent line reads UNRECORDED, never 0" · L93 → the three `inputs:` / `orch/` rules of §9 · L110 → "(engine-read, unlike `jira.scope`); a pair that diverges at" · L143 → "`scope:` = repo name list or `*`, default `*`" and "(two distinct citations, compared with whitespace normalised)" · L145 → "a reference discharges nothing and the row stays open" · L156 → "Older bare history is grandfathered." · the deleted §14 table: each cell is stated in its phase doc; the cells no phase doc stated (the mapper's manifest and hand-back, "probe runs", the premise attacker's and assembler's residual items, the walk preparer's AT values, the publisher's three items) stand in §14.
+
+**`docs/process/P1-SPEC.md`** — L5 → "any other id-less value is refused" · L14 → "an existing test suite is not such a script" · L15 → "(an AC with `no` and a volunteered premise answer is not flagged)" · L15 the clean control and the per-form plants → "name one clean control beside the plants" / "A self-built checker gets one plant per form".
+
+**`docs/process/P2-PLAN.md`** — L5 → "if a prior run of this spec carries" · L7 → "on `r<N+1>` run GATE-12" · L14 the input rule, named only by a finding id → "the GATE-8 input rule" · L14 → "it exempts only what it names" · L15 → "never a separate file named `findings`" · L33 → "(an unescaped pipe splits the cell)" · L35 → "plus, by convention the gate does not read, one clean control" · L35 → "the RED case (the Verify shown failing) reaches each clause that invokes a tool" · L35 → "resolve the operand first, or capture `rc=$?` on the same line" · L21, L36 the preflighter's and reviewer's manifests and hand-backs (from the deleted FORMATS §14 table).
+
+**`docs/process/P3-RUN.md`** — L6 → "(wave 1 ≡ base)" and "(a convention key, ORCH-consumed like `jira.scope`)" · L8 → "never rebase — it leaves cited `ev:commit{<sha>}` dangling" and the merge-time reader needing `verdict:` to LEAD with the grade word · L11 → "(`--no-ff`, bare `[T:<run-id>]`)" · L11 → "`wave:` keeps meaning where the unit's outputs first appear" and "from a checkout where `int` exists" · L11, L37 the markers "a sentence, no gate reads it" kept on their rules · L19 → "never an invented id shape; `AM-` belongs to plans and the ORCH" · L21, L22, L24 the triager's, reconciler's and assembler's manifests and hand-backs · L22 → "The ORCH writes each note from its hand-back onto the RUN-REPORT row" · L50 → "any file you write under `orch/` with a `## hand-back` is graded" · L53 the AT-1 definition → "A stand-in: code or data that replaces a real system" and "Not a stand-in: non-vacuity controls, parser/formatter inputs" · L53 → "a heading suffix like `## audit triggers — recorded at P4` is fine".
+
+**`docs/process/P4-REPORT.md`** — L3 → "The traceability home IS the RUN-REPORT plus" · L6 → "Re-read the record when the plan moves" · L7 → "a `## defects` row whose status is `OPEN` is a walk item" and the `resolved-in-run` class with "MUST cite … `gate-2 --close` refuses it uncited" · L7 → "Batch, don't raise" and "What reaches the PO is hand-back content or a cited row" · L8 → "mint a new version only when the PO decides" · L9 → "the updated-row requirement binds HERE; the sweep form" · L10 → "the AT-id must LEAD cell 1 and an integer must LEAD cell 2" (bold tolerated, heading suffix) · L12 the AT-1 example row, byte-identical, and "the stand-in classifier is consumer-shaped, committed with the run … the package ships none" · L15 → "figures recorded before v0.7.7 are read back as recorded" (the version is the rule's condition) · L16 → "the audit-triggers section's own text is never counted; for an archived run" · L20 → "An audit phase is a `kind: audit` spec" · L21 → "An advisory row blocks nothing" · L25 → "a blocked-draft v<N+1> is skipped and the refusal names".
+
+**`docs/process/P5-PUBLISH.md`** — step 0 the three `merge_to_main` literals and the no-remote stop · step 3 → "a pure path re-point is not an amendment (GATE-9 exempts it), but a commit that also changes any other text of a signed spec owes an `AM-<nn>` line" · step 3 → "A unit parked unmerged is tagged first" · step 4 → "A file cited by `docs/GAPS.md` … is NOT a stale stub" · step 6 → "at `--p5` GATE-7 grades it from `runs/archive/`".
+
+**`docs/process/LANES.md`** — the bare form's scope ("phase-level artifacts and ORCH-owned run bookkeeping at ANY phase") · L25 the co-edit test → "make the change alone, run the gate set, and the files it turns red are the co-edits" · the stub age → "The age is the stub directory's `YYMMDD` date, never the file's mtime" · → "move, never copy".
+
+**`CLAUDE-WOW-SECTION.md`** — L38 → "check your Jira hierarchy before trusting a task type".
+
+**`GATES-SPEC.md`** — L3 → "An EMPTY registry table is a valid registry" · L5 → "the version stamps agree with the CHANGELOG, the version authority", "round labels are not machine-comparable and stay a monthly-audit" item, "the self-heal is `scripts/wow/gates.sh hooks --install`", "A second, different foreign hook rotates the older" · GATE-1 → "the slug cap is derived by probing" and "Merge commits are exempt from the staged-scope check" · GATE-2 → "The P1 commit that registers the row, and another" run's commit are not updates; the gate's exact reading of a PO-tier cell · GATE-3 → "in a row of a table with a `Decision`/`Ruling`" header the Q/A form · GATE-7 the exemption named only by a finding id → "Archived-run and mid-flight exemption"; "the third obligation class: audit-owed outcomes"; "Status is read by column header"; "a table without a named Status column is checked in full" · GATE-8 → "Task rows are admitted by TABLE MEMBERSHIP", the zero-guard's subject, "the normative-language scan skips preamble header fields by NAME", "an unlisted key ends any exemption", "an unindented sentence after a field is prose, and is scanned" · GATE-11 → "a failed config read is loud" · GATE-12 the release and restore rules that stood in one parenthetical, each now its own sentence.
+
+## 2. Corrections made with the reduction (not reductions)
+
+`GATES-SPEC.md`, Config keys: `legacy_freeze_exclude` is read from the committed config, as the GATE-11 row and the engine say (it said the git index). GATE-11: the "repair commit" sentence follows the engine. GATE-12: three part-1 rules that stood in no row (an open row is not displaced by a struck one; the witness names the exact step; the refusal lists every other note owed), the registry-history rule and two limits. FORMATS §5: the dangling "fields as v0.3". FORMATS §10: an example value that named a pilot repository is generic. An engine message's pointer to FORMATS §3 for the pipe escape reads §12. `formats.json`: two comments (the freshness command; a reference to a P3 step that does not exist).
+
+## 3. The scripted check
+
+Token = a backticked literal of at most 80 characters, `GATE-n`, `AT-n`, `§n`, `step n` or `OBL-PKG-nn`. For each file: tokens in the old text, tokens absent from the new file, and of those the ones found nowhere in the ten loaded files. The pairing of backticks is naive, so fragments between two code spans appear as tokens.
+
+| file | bytes old | bytes new | tokens old | absent from the file | absent from the loaded set |
+|---|---|---|---|---|---|
+| `docs/process/FORMATS.md` | 54582 | 42512 | 370 | 28 | 9 |
+| `docs/process/LANES.md` | 8610 | 5998 | 44 | 5 | 2 |
+| `docs/process/P0-GROUND.md` | 1943 | 1935 | 17 | 0 | 0 |
+| `docs/process/P1-SPEC.md` | 9774 | 7233 | 52 | 0 | 0 |
+| `docs/process/P2-PLAN.md` | 14530 | 11366 | 83 | 2 | 1 |
+| `docs/process/P3-RUN.md` | 31387 | 21828 | 170 | 17 | 8 |
+| `docs/process/P4-REPORT.md` | 20062 | 14520 | 136 | 13 | 2 |
+| `docs/process/P5-PUBLISH.md` | 7978 | 4612 | 57 | 10 | 0 |
+| `CLAUDE-WOW-SECTION.md` | 5578 | 5319 | 56 | 1 | 0 |
+| `GATES-SPEC.md` | 74652 | 57461 | 535 | 33 | 20 |
+| total | 229096 | 172784 | | | |
+
+Tokens absent from the loaded set, by file (each is a dropped anecdote, a retired or superseded form, an implementation name, or a fragment of the naive pairing; the reviews of RED-R1 read the sentences they stood in):
+
+- `docs/process/FORMATS.md`: `-01` · `CV-01` · `DEV-ORCH` · `OK` · `PAM-01` · `PARK-U1-01` · `labels = <a pilot repository's name>` · `live` · `orch/review-<n>.md`
+- `docs/process/LANES.md`: `T00` · `runs/.gate-log`
+- `docs/process/P2-PLAN.md`: `CONVENTIONS`
+- `docs/process/P3-RUN.md`: ` shas keep resolving. No force-push anywhere; ` · `AM-VF-U4-nn` · `CF-` · `CONVENTIONS` · `evidence/U1/findings.md` · `gates.sh gate-15 --paths <it>` · `gates.sh gate-15 --paths <your report>` · `gates.sh gate-3 --paths <your report>`
+- `docs/process/P4-REPORT.md`: `N/N classified` · `not yet decided`
+- `GATES-SPEC.md`: OBL-PKG-20 · OBL-PKG-21 · `# comment` · `--boundary <wave>` · `.git/hooks` · `.planning/history/` · `/tmp` · `32:` · `agent_writable_paths` · `cells[1]` · `delta_verifier_paths` · `gates.sh sweep --p5` · `git log` · `grep -n` · `hardening` · `pii-ok:` · `signed: G2` · `verdict: PASS` · `walk: N/N` · `¦ id ¦ what ¦`

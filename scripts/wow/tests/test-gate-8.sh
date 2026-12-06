@@ -1327,7 +1327,7 @@ assert_output "…it is reported, with a count (engine/F-127)" "$R" \
 { unit U3 3 'src/c.py' 'conf/list.v1.json' '' T01 'read conf/list.v1.json' '`true`'
   unit U7 4 'conf/list.v1.json' '' '' T02 'rewrite the list' '`true`'; } | mkplan
 assert_rejects "a declared read of an existing file whose owner is a later-wave unit is refused bare, and the refusal names the qualifier (advisor/F-203)" "$R" \
-  "declare \`conf/list.v1.json @wave-<n>\` (advisor/F-203)" $(g8)
+  "declare \`conf/list.v1.json @wave-<n>\`" $(g8)
 replace_in_file "$R/runs/$RUN/PLAN.md" '- conf/list.v1.json
 tier: mid
 wave: 3' '- conf/list.v1.json @wave-2

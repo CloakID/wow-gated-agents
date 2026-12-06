@@ -404,7 +404,7 @@ def gate_1(msgfile):
             # prodsim/F-79: state the total before the sample
             more = " (+%d more token(s) not shown)" % (len(shaped) - 3) if len(shaped) > 3 else ""
             return False, ["%d trailer-shaped token(s) present but resolving to NO pattern — "
-                           "this is not a missing lane ref (F-46/F-39): %s%s"
+                           "this is not a missing lane ref: %s%s"
                            % (len(shaped), "; ".join(hints), more)]
         return False, ["no lane reference. Expected exactly one of "
                        "[T:<task-id>] [Q:runs/quick/<dir>] [D:<debug-slug>] [WOW:publish] (or [WOW:migrate] mid-migration)"]
@@ -475,7 +475,7 @@ def gate_1(msgfile):
                                 "commits under its task id [T:%s.T<nn>] (the plan declares its "
                                 "ownership); phase homes are commit_trailers.kinds.run."
                                 "staged_scope, extendable via wow.config.json "
-                                "run_staged_scope_extra (platform/F-72)"
+                                "run_staged_scope_extra"
                                 % (value, len(out_of_scope), ", ".join(out_of_scope[:4]),
                                    " …" if len(out_of_scope) > 4 else "", value)])
         return (True, [])
@@ -621,11 +621,11 @@ def _moved_advisories(moved):
         at, cited, resolved = hits[0]
         out.append("advisory (not blocking): %s holds %d citation(s) that resolve only at their "
                    "archive/resolved rewrite (first: line %d ev:file{%s} → %s) — re-point them at "
-                   "P5 step 3; the cited path no longer exists (prodsim/F-120)"
+                   "P5 step 3; the cited path no longer exists"
                    % (doc, len(hits), at, cited, resolved))
     if by_doc:
         out.append("subject: %d citation(s) in %d document(s) resolve only at the archive/resolved "
-                   "rewrite — advisory drift, re-point at P5 step 3 (prodsim/F-120)"
+                   "rewrite — advisory drift, re-point at P5 step 3"
                    % (len(moved), len(by_doc)))
     return out
 
@@ -678,7 +678,7 @@ def _preflight(paths, staged, line_only=False, moved=None):
                     msgs.append("%s:%d cites ev:file{%s} — GONE at its cited path and at the "
                                 "archive rewrite (runs/<id>/x → runs/archive/<id>/x); a durable "
                                 "document's citation into an archived run is re-pointed at P5, "
-                                "not left to dangle (prodsim/F-112)"
+                                "not left to dangle"
                                 % (p, at, m.group(1) + ("#" + anchor if anchor else "")))
                     continue
                 if anchor:
@@ -699,7 +699,7 @@ def _preflight(paths, staged, line_only=False, moved=None):
                     if want and not in_heads and not in_body:
                         msgs.append("%s:%d cites ev:file{%s#%s} — the target exists (%s) but no heading "
                                     "slugs to '%s' and the text '%s' appears nowhere in it; headings "
-                                    "there: %s (prodsim/F-112)"
+                                    "there: %s"
                                     % (p, at, m.group(1), anchor, resolved, want, anchor,
                                        ", ".join(heads[:6]) + (" …" if len(heads) > 6 else "") or "none"))
     return msgs
@@ -717,7 +717,7 @@ def gate_5(paths=None, staged=False, sweep=False, run_id=None):
             for lineno, sha in _dangling_commit_citations(p, staged_lines(p)):
                 msgs.append("%s:%d cites ev:commit{%s} which does NOT resolve in this "
                             "repository — commit first, then cite (the citation was written "
-                            "before the commit it names existed; prodsim/F-68, OBL-PKG-23)"
+                            "before the commit it names existed; OBL-PKG-23)"
                             % (p, lineno, sha))
         return (len(msgs) == 0), msgs + _subject_note("GATE-5", len([p for p in sf
                                                                      if not excluded(p)]))
@@ -815,14 +815,14 @@ def gate_11(paths):
     if live_cfg.get("$read_failed"):
         return False, ["wow.config.json in the index could not be READ or parsed — gate-11 "
                        "refuses to guess whether the freeze or its exclude list applies "
-                       "(a failed invocation is not a passing check, F-12; prodsim/F-82)"]
+                       "(a failed invocation is not a passing check)"]
     if not armed:
         return True, ["inert: wow.config.json %s is not true" % lf["config_key"]]
     if head_cfg.get("$read_failed"):
         return False, ["wow.config.json at HEAD could not be READ or parsed while the freeze is "
                        "armed — its committed exclude list is unknowable, so nothing frozen "
                        "may land until a readable config is committed (a failed invocation is "
-                       "not a passing check, F-12; prodsim/F-82)"]
+                       "not a passing check)"]
     # prodsim/F-60 (v0.7.3): a brownfield legacy tree can hold LIVE runtime
     # paths; the committed wow.config.json fnmatch list carves them out of
     # the freeze. Everything else stays frozen in every direction.
@@ -842,7 +842,7 @@ def gate_11(paths):
         if pending and any(fnmatch.fnmatch(p, e) for p in bad for e in pending):
             hint = (" — a matching legacy_freeze_exclude exists in the staged/worktree "
                     "config but NOT in HEAD: commit the exclusion first, as its own "
-                    "reviewable commit (ADV-R10-02)")
+                    "reviewable commit")
         return False, ["commit touches frozen %s (%d file(s)): %s — it is history, in every "
                        "direction including deletion%s"
                        % (frozen, len(bad), ", ".join(sorted(set(bad))[:5]), hint)]
@@ -1060,8 +1060,8 @@ def _cv_tail():
     head = "^CV-%s-" % F["ids"]["run_core"]
     if not (key.startswith(head) and key.endswith("$")):
         raise SystemExit("formats.json ids.cannot_validate no longer reads ^CV-{run_core}-<tail>$ "
-                         "— gates.py _cv_tail derives the escrow's run binding from that shape "
-                         "(engine/F-120)")
+                         "— gates.py _cv_tail derives the escrow's run binding from that shape"
+                         )
     return key[len(head):-1]
 
 
@@ -1117,7 +1117,7 @@ def _foreign_cv_message(src, cv, how, this_run):
     return ("%s records %s %s under another run's id — this report belongs to run %s, and a "
             "record written here is this run's claim whatever run id it spells: correct the id "
             "(CV-%s-<segment>-<nn>) and give it its registry row; to QUOTE another run's record, "
-            "name it in a sentence, a table row or a fenced block (ADV-R15a-01)"
+            "name it in a sentence, a table row or a fenced block"
             % (src, cv, how, this_run, this_run))
 
 
@@ -1180,7 +1180,7 @@ def _subject_note(gate_id, n):
         return []
     if n == 0:
         return ["subject: 0 %s — VACUOUS for this checkout (a green over an empty set "
-                "certifies nothing; prodsim/F-70)" % label]
+                "certifies nothing)" % label]
     return ["subject: %d %s" % (n, label)]
 
 
@@ -1228,13 +1228,13 @@ def gate_3(paths=None, run_id=None):
             archived = True
         if not os.path.isdir(rdir):
             return False, ["--run %s names no directory under %s/ (active or archived) — a scan "
-                           "over a missing run judges nothing, and that is not a pass "
-                           "(prodsim/F-94, ADV-R9-06)" % (run_id, P["runs_dir"])]
+                           "over a missing run judges nothing, and that is not a pass"
+                           % (run_id, P["runs_dir"])]
         if archived:
             # platform/F-65: archived runs are graded under the vocabulary of
             # their time; the named run adds nothing (ADV-R12-02 / DEV-R12-01).
             notes.append("note: --run %s is ARCHIVED — graded at its own publish under the "
-                         "vocabulary of its time (platform/F-65); nothing added to the scan"
+                         "vocabulary of its time; nothing added to the scan"
                          % run_id)
         else:
             # ADV-R12-02 / DEV-R12-01 (R12b): the first cut walked EVERY .md
@@ -1287,12 +1287,12 @@ def gate_3(paths=None, run_id=None):
         for lineno, sha in _dangling_commit_citations(p, lines_of(full)):
             if in_runs:
                 msgs.append("%s:%d cites ev:commit{%s} which does NOT resolve in this "
-                            "repository — commit first, then cite (prodsim/F-68, OBL-PKG-23)"
+                            "repository — commit first, then cite (OBL-PKG-23)"
                             % (p, lineno, sha))
             else:
                 notes.append("note: %s:%d cites ev:commit{%s} which does not resolve here — "
                              "advisory outside runs/ (legitimate for pre-rewrite or GC'd "
-                             "history; prodsim/F-68)" % (p, lineno, sha))
+                             "history)" % (p, lineno, sha))
         # prodsim/F-96 (v0.7.5): `capture: <path>` above a fence binds the
         # fence body to the capture file, byte for byte, AFTER any formatter.
         cap_re = re.compile(F["evidence"].get("capture_line") or r"^\s*capture:\s*(\S+)\s*$")
@@ -1310,8 +1310,8 @@ def gate_3(paths=None, run_id=None):
                 j += 1
             if j >= len(doc_lines) or not _FENCE_OPEN.match(doc_lines[j]):
                 msgs.append("%s:%d `capture: %s` is not followed by a fenced paste — the line "
-                            "binds a fence to its capture file and binds nothing here "
-                            "(prodsim/F-96)" % (p, ci + 1, cm.group(1)))
+                            "binds a fence to its capture file and binds nothing here"
+                            % (p, ci + 1, cm.group(1)))
                 continue
             fence_tok = _FENCE_OPEN.match(doc_lines[j]).group(1)[0]
             body = []
@@ -1332,7 +1332,7 @@ def gate_3(paths=None, run_id=None):
             if cap_path is None:
                 msgs.append("%s:%d `capture: %s` names no file (tried repo-relative and "
                             "document-relative) — a paste that cites a capture it does not "
-                            "have is an assertion (prodsim/F-96)" % (p, ci + 1, cm.group(1)))
+                            "have is an assertion" % (p, ci + 1, cm.group(1)))
                 continue
             cap_lines = open(cap_path, "rb").read().split(b"\n")
             if cap_lines and cap_lines[-1] == b"":
@@ -1344,7 +1344,7 @@ def gate_3(paths=None, run_id=None):
                 msgs.append("%s:%d pasted fence differs from its capture %s at paste line %d "
                             "(%d capture line(s), %d pasted) — the formatter or a hand edit "
                             "rewrote the evidence after the paste; re-paste from the capture or "
-                            "wrap it in prettier-ignore (FORMATS §3, prodsim/F-96)"
+                            "wrap it in prettier-ignore (FORMATS §3)"
                             % (p, j + 1, cm.group(1), n + 1, len(cap_lines), len(body)))
         for i, line in enumerate(doc_lines, 1):
             s = line.strip()
@@ -1384,7 +1384,7 @@ def gate_3(paths=None, run_id=None):
                                     "(report_row_schema.sections) and this table resolves no "
                                     "Status or Grade column — its rows would be graded by "
                                     "NOTHING. A status section with no gradeable column is "
-                                    "subject-absent, not clean (F-14 addendum)"
+                                    "subject-absent, not clean"
                                     % (p, i, cur_sec))
                 continue
 
@@ -1396,8 +1396,8 @@ def gate_3(paths=None, run_id=None):
                 body = bad.split("{", 1)[1] if "{" in bad else ""
                 if kind not in F["evidence"]["types"]:
                     msgs.append("%s:%d unknown evidence kind '%s' in '%s' — the vocabulary is "
-                                "%s. An invented kind is not a citation and satisfies nothing "
-                                "(F-27)" % (p, i, kind, bad,
+                                "%s. An invented kind is not a citation and satisfies nothing"
+                                % (p, i, kind, bad,
                                             "|".join(sorted(F["evidence"]["types"]))))
                 elif "{" in body:
                     msgs.append("%s:%d citation '%s' — the citation format admits ONE level of "
@@ -1422,7 +1422,7 @@ def gate_3(paths=None, run_id=None):
                                     "ruling records the question as put AND the words given: "
                                     "ev:attest{PO: Q \"…\" A \"…\" @<date>}; a correct answer "
                                     "beside the wrong question reads as a ruling on the reverse "
-                                    "case (prodsim/F-110)" % (p, i, ", ".join(sorted(ruling_cols))))
+                                    "case" % (p, i, ", ".join(sorted(ruling_cols))))
             prev_cells = cells if is_row else None
             if status_idx is not None:
                 checked = [cells[status_idx]] if status_idx < len(cells) else []
@@ -1467,15 +1467,15 @@ def gate_3(paths=None, run_id=None):
                             msgs.append("%s:%d column '%s' is a verdict column (status_vocab."
                                         "verdict_columns) — its value '%s' is not in the verdict "
                                         "vocabulary (%s); rename the column, or use the vocabulary "
-                                        "(F-10; further rows of this table share the header and "
-                                        "are not listed, platform/F-91)"
+                                        "(further rows of this table share the header and "
+                                        "are not listed)"
                                         % (p, i, verdict_hdr, v, ", ".join(verdict_vocab)))
                             verdict_reported = True
                     else:
                         need = verdict_refs.get(v)
                         if need and not re.search(F["ids"][need].strip("^$"), line):
                             msgs.append("%s:%d verdict %s without a %s reference in the same row "
-                                        "(F-10: a judgement carries its record)"
+                                        "(a judgement carries its record)"
                                         % (p, i, v, need.replace("_", "-")))
 
             # F-19 residual: when a row fails for a missing citation but an ev:
@@ -1484,7 +1484,7 @@ def gate_3(paths=None, run_id=None):
             ev_hint = ("" if not re.search(F["evidence"]["opener"], masked) else
                        " (an ev: token IS present on this row — an unescaped '|' inside a "
                        "citation splits the table cell, and an invalid shape satisfies nothing; "
-                       "see FORMATS §3)")
+                       "see FORMATS §12)")
             for c in checked:
                 # F-41 (v0.6.1's mention-vs-claim rule, applied to the third
                 # place that lacked it): a backtick-wrapped cell in a
@@ -1520,7 +1520,7 @@ def gate_3(paths=None, run_id=None):
                 elif up in forbidden and up not in allowed \
                         and (row_is_status_shaped or bare.isupper()):
                     hint = (" — a verdict belongs under a Grade/Verdict header, not a status "
-                            "column (F-20)" if up in [v.upper() for v in verdict_vocab] else "")
+                            "column" if up in [v.upper() for v in verdict_vocab] else "")
                     msgs.append("%s:%d '%s' is not in the status vocabulary (%s)%s"
                                 % (p, i, bare, ", ".join(sorted(allowed)), hint))
                 else:
@@ -1545,7 +1545,7 @@ def gate_3(paths=None, run_id=None):
                         if rest:
                             msgs.append("%s:%d cell '%s' begins with status token '%s' but is "
                                         "not a bare status — a row that looks like a status row "
-                                        "and is not gradeable must not pass quietly (F-14)"
+                                        "and is not gradeable must not pass quietly"
                                         % (p, i, bare[:60], w))
                         elif w in ev_required and not has_ev:
                             msgs.append("%s:%d status %s without an ev: citation%s"
@@ -1672,7 +1672,7 @@ def _governing_sources(run_id):
                                 os.path.basename(plan_rel))
         if os.path.isfile(rp(arch_rel)):
             plan_rel = arch_rel
-            notes.append("run %s is archived — governing plan read from %s (F-36)"
+            notes.append("run %s is archived — governing plan read from %s"
                          % (run_id, arch_rel))
         else:
             notes.append("run %s has no %s — no governing spec to resolve; "
@@ -1707,8 +1707,8 @@ def gate_2(run_id=None, spec=None, close=False):
             # DEV-R9-10: same condition, same vocabulary — gate-3 said VACUOUS
             # here while this gate said 'nothing to check', unmarked.
             return True, ["no runs and no --spec: nothing to check — VACUOUS for this "
-                          "checkout (a green over an empty set certifies nothing; "
-                          "prodsim/F-70)"]
+                          "checkout (a green over an empty set certifies nothing)"
+                          ]
 
     named, sources = set(), []
     if spec:
@@ -1752,7 +1752,7 @@ def gate_2(run_id=None, spec=None, close=False):
                     "%s declares `requirements: %s` — no id matches %s and the value is not "
                     "the empty-set sentinel (%s); a declaration that yields nothing is either "
                     "the empty set, written as the sentinel, or a typo — it is never read as "
-                    "absent (platform/F-100, prodsim/F-90)"
+                    "absent"
                     % (s, m.group(1).strip()[:60], _req_id_pattern(), schema["empty_declaration"])]
             declared.update(found)
         for pat_name in ("inline_list_field", "list_field"):
@@ -1762,8 +1762,8 @@ def gate_2(run_id=None, spec=None, close=False):
     if declared or declaration_present:
         named = declared
         pre_msgs.append("obligation set from declarations (requirements:/governs:) — %d id(s); "
-                        "mention is not claim (F-17%s)"
-                        % (len(named), "; an explicit empty set, platform/F-100" if not named else ""))
+                        "mention is not claim%s"
+                        % (len(named), " (an explicit empty set)" if not named else ""))
     else:
         for s in sorted(set(sources)):
             for m in re.finditer(req_pat, read(rp(s))):
@@ -1771,12 +1771,12 @@ def gate_2(run_id=None, spec=None, close=False):
         if named:
             pre_msgs.append("obligation set built by TEXT SCAN — a range or prose reference "
                             "does not enroll a row; declare requirements:/governs: to make the "
-                            "set explicit (F-17)")
+                            "set explicit")
     if scoped and run_id and not sources:
         if not os.path.isdir(rp(P["runs_dir"], run_id)):
             return False, pre_msgs + [
                 "run %s exists neither active nor archived — a closing gate whose scope "
-                "resolves to nothing reports UNGRADED, never passed (F-36)" % run_id]
+                "resolves to nothing reports UNGRADED, never passed" % run_id]
     rows, unreadable = _req_rows()
     if unreadable:
         # PF-d / FR-1: id-shaped rows the pattern cannot read must fail loudly,
@@ -1796,7 +1796,7 @@ def gate_2(run_id=None, spec=None, close=False):
             # ADV-R12-16 (R12b): a DECLARED empty set is graded, not vacuous —
             # the sweep must not count an audit publish as green-over-nothing.
             msgs = pre_msgs + ["subject: 0 requirement row(s) — a declared empty set, graded as "
-                               "such (platform/F-100); not vacuous"]
+                               "such; not vacuous"]
         else:
             msgs = pre_msgs + ["no requirement ids (pattern %s) named by the "
                                "active spec/plan" % _req_id_pattern()] + _subject_note("GATE-2", 0)
@@ -1810,7 +1810,7 @@ def gate_2(run_id=None, spec=None, close=False):
         msgs = pre_msgs + ["%d REQ id(s) checked, all have rows" % len(named)] + _subject_note("GATE-2", len(named))
     if not close:
         msgs.append("consistency form: updated-row check binds at phase close "
-                    "(gate-2 --close, at G4/P4) — F-09")
+                    "(gate-2 --close, at G4/P4)")
         return True, msgs
     # DEV-R15-01 (R15b): the close form reports EVERY close refusal, not the
     # first — the walk refusal sat behind "never updated in run" (always red
@@ -1827,12 +1827,11 @@ def gate_2(run_id=None, spec=None, close=False):
             how = ("counted: the working tree, %s...HEAD, and this run's commits (trailer "
                    "`[T:%s]` / `[T:%s.T…]`) made after its plan anchor %s — a row the run "
                    "REGISTERED at P1, before the plan, is a row that exists, and another "
-                   "run's commit is not this run's update (ADV-R15b-01)"
+                   "run's commit is not this run's update"
                    % (fill(F["branch_patterns"]["base_ref"], run_id=run_id), run_id, run_id,
                       anchor[:7])) if anchor else \
                   ("counted: the working tree and %s...HEAD only — %s has no commit, so the "
-                   "run's own commits cannot be bounded to its execution; commit the plan "
-                   "(ADV-R15b-01)"
+                   "run's own commits cannot be bounded to its execution; commit the plan"
                    % (fill(F["branch_patterns"]["base_ref"], run_id=run_id),
                       fill(F["plan_schema"]["file"], run_id=run_id)))
             close_fails.append(
@@ -1855,14 +1854,14 @@ def gate_2(run_id=None, spec=None, close=False):
             # DEV-R15-02 (R15b): the line says WHOSE classes these are — it
             # read "classified" over proposals no PO had seen.
             if stats["archived"]:
-                who = (" — ARCHIVED run: class cells are reported, not re-graded "
-                       "(prodsim/F-127)")
+                who = (" — ARCHIVED run: class cells are reported, not re-graded"
+                       )
             elif stats.get("po_rows"):
                 who = (" — %d PO-tier row(s), each carrying the PO's decision in its overrule "
-                       "cell; the other classes stand as proposed (DEV-R15-02)" % stats["po_rows"])
+                       "cell; the other classes stand as proposed" % stats["po_rows"])
             else:
                 who = (" — no row is marked PO-tier: the classes are the preparer's/ORCH's "
-                       "proposals and no PO decision is recorded in this walk (DEV-R15-02)")
+                       "proposals and no PO decision is recorded in this walk")
             msgs.append("walk: %d/%d RUN-REPORT item(s) classified in %s%s"
                         % (stats["classified"], stats["enrolled"], stats["walk"], who))
         else:
@@ -1921,7 +1920,7 @@ def gate_4(run_id=None):
                                         "proof names an ev: citation or an existing file; paths "
                                         "were tried from the REPOSITORY ROOT (proof paths are "
                                         "repo-root-relative, like ev:file targets) and at the "
-                                        "archive/resolved rewrite%s (prodsim/F-134, prodsim/F-128)"
+                                        "archive/resolved rewrite%s"
                                         % (rel, proof.strip(), hint))
     return (len(msgs) == 0), msgs + notes + _subject_note("GATE-4", inv_total)
 
@@ -2062,10 +2061,10 @@ def _area_fresh(area, run_id):
     if not paths:
         return False, ("map '%s' resolves to an EMPTY paths list — the freshness check cannot "
                        "run, and that is not fresh. Front-matter paths take the inline "
-                       "[a, b] or block-list form (F-12)" % area)
+                       "[a, b] or block-list form" % area)
     if not git("rev-parse", "--verify", "--quiet", "%s^{commit}" % fm["verified_against"]).strip():
         return False, ("map '%s' verified_against %r is not a commit this repo can resolve — "
-                       "the freshness check cannot run, and that is not fresh (F-12)"
+                       "the freshness check cannot run, and that is not fresh"
                        % (area, fm["verified_against"]))
     # F-45 (v0.7.1): the verdict follows the DIFF, not the commit list — a
     # content-neutral merge (normal at every run's end) made a fresh map
@@ -2079,7 +2078,7 @@ def _area_fresh(area, run_id):
         return False, "map '%s' is STALE: content under %s differs since %s (%d commit(s))" % (
             area, paths, fm["verified_against"], n)
     if n:
-        return True, "map '%s' is fresh (%d commit(s) touch its paths but the tree is "                      "unchanged — F-45)" % (area, n)
+        return True, "map '%s' is fresh (%d commit(s) touch its paths but the tree is "                      "unchanged)" % (area, n)
     return True, "map '%s' is fresh" % area
 
 
@@ -2102,7 +2101,7 @@ def gate_6(area=None, run_id=None, deps=None, probe=True):
             # is the subject-absent case, and an absent subject is never a pass.
             ok = False
             msgs.append("no %s — GATE-6 has nothing to check, and that is not a pass "
-                        "(subject-absent, GATES-SPEC v0.5.3)" % plan_rel)
+                        "(subject-absent, GATES-SPEC)" % plan_rel)
         elif not _parse_plan(rp(plan_rel))["units"]:
             ok = False
             msgs.append("%s parses into no units — GATE-6 cannot resolve areas. A plan the "
@@ -2158,7 +2157,7 @@ def _gap_rows():
             # showed it. Too-many is as loud as too-few.
             problems.append("gap row has %d cells, schema needs exactly %d: %s — an unescaped "
                             "'|' inside a cell (a pipe in an ev:cmd?) splits the row; escape it "
-                            "as \\| so the evidence survives (F-44)"
+                            "as \\| so the evidence survives"
                             % (len(cells), len(gr["columns"]), cells[0] if cells else ln[:40]))
             continue
         if len(cells) < len(gr["columns"]):
@@ -2179,7 +2178,7 @@ def _gap_rows():
             # it can never again be wrong in silence.
             problems.append("gap row id %r does not match ids.obligation (%s) — fix the id or "
                             "the pattern; a declared shape the live ids violate is a trap for "
-                            "the next consumer (F-55)" % (_idp, F["ids"]["obligation"]))
+                            "the next consumer" % (_idp, F["ids"]["obligation"]))
             continue
         row["open"] = not re.match(gr["discharged_id"], row["id"].strip())
         row["id_plain"] = row["id"].strip().strip("~")
@@ -2203,12 +2202,12 @@ def _gap_rows():
                      and not re.match(r"^\|[\s:|-]+\|\s*$", l)]
         if seps and len(pipe_rows) > len(seps):  # header rows pair 1:1 with separators
             problems.append("%s contains a table with %d data-looking row(s) the gap_row schema "
-                            "cannot read — an unreadable registry is never an empty one (F9)"
+                            "cannot read — an unreadable registry is never an empty one"
                             % (F["gap_row"]["file"], len(pipe_rows) - len(seps)))
         elif not seps and any(l.strip() for l in text_lines):
             problems.append("%s has content but no table — FORMATS \u00a712 defines the registry AS "
                             "a table; prose obligations are the failure mode this file exists to "
-                            "end (F9)" % F["gap_row"]["file"])
+                            "end" % F["gap_row"]["file"])
     return rows, problems
 
 
@@ -2259,13 +2258,18 @@ def _unwitnessed_effect_releases():
     rel = gr["file"]
     cur_txt = read(rp(rel))
     notes = []
-    skip = "effect-witness check %s (prodsim/F-143, ADV-R15b-04)"
+    skip = "effect-witness check %s"
     head_txt = git("show", "HEAD:" + rel)
     # ADV-R23-01 (v0.7.8): an EMPTY committed registry is a committed version -
     # `git show` prints nothing for it, and "nothing printed" was read as "not
     # tracked", so a registry committed at zero bytes deleted every open
     # blocking row unseen. Tracked is asked of git, not of the text.
-    if not git("rev-parse", "--verify", "-q", "HEAD:" + rel).strip():
+    # ADV-R24-02 (v0.7.8): and it is asked of the path's HISTORY, not of HEAD -
+    # a registry deleted in one commit and written again was "not committed",
+    # and the release it came back with passed with the walk skipped. A
+    # version in which the file is gone is one in which every row is absent.
+    if not git("rev-parse", "--verify", "-q", "HEAD:" + rel).strip() \
+            and not git("log", "-1", "--format=%H", "--", rel).strip():
         return [], [skip % ("NOT RUN: %s has no committed version — there is no earlier state "
                             "to compare an open row's effect with" % rel)]
     # macOS run 2026-12-04: `git rev-parse --show-toplevel` resolves symlinks
@@ -2298,7 +2302,7 @@ def _unwitnessed_effect_releases():
         notes.append(skip % ("compared the worktree with HEAD only: this rule is installed but "
                              "not committed yet (%s carries it in no commit) — the registry as "
                              "committed BEFORE the rule is the baseline and is not graded, now "
-                             "or after the upgrade commit (ADV-R16-05)" % fmt_rel))
+                             "or after the upgrade commit" % fmt_rel))
     if shallow:
         notes.append(skip % ("INCOMPLETE: this is a SHALLOW clone — %d registry commit(s) "
                              "visible; an effect cell edited in history this clone does not "
@@ -2394,8 +2398,8 @@ def _unwitnessed_effect_releases():
                    "release owes its own note when the row moved in steps) — the "
                    "row's own evidence citation is not the ruling's, and a later commit to "
                    "the registry does not forgive the release; otherwise restore the "
-                   "cell to %s — a restored row is clean again (prodsim/F-143, OBL-PKG-16, "
-                   "ADV-R15b-04, ADV-R16-01, ADV-R17-01, ADV-R18-01)%s"
+                   "cell to %s — a restored row is clean again (OBL-PKG-16)"
+                   "%s"
                    % (rel, rid, old_eff, eff, base,
                       " (the row was since removed from the registry: put it back first)" if gone else "",
                       old_eff, eff, old_eff,
@@ -2446,14 +2450,14 @@ def gate_12(kind=None, ref=None):
         return _remediation_ref_ok(ref)
     if not ref or ref not in ids:
         return False, ["--kind %s is exempt only when it references an open blocking "
-                       "obligation: pass --ref with one of %s (engine/F-129)"
+                       "obligation: pass --ref with one of %s"
                        % (kind, ", ".join(ids))]
     # engine/F-129 + advisor/F-214 (v0.7.7): this line said the spec was
     # "discharging" the obligation — pasted into a spec header as evidence it
     # read as the blocker being gone, and for a probe it was never true.
     return True, ["%s spec references open obligation %s — exempt from the block; the "
-                  "obligation stays open until its own discharge condition is met "
-                  "(engine/F-129)" % (kind, ref)] + sub
+                  "obligation stays open until its own discharge condition is met"
+                  % (kind, ref)] + sub
 
 
 def _remediation_ref_ok(ref):
@@ -2463,12 +2467,12 @@ def _remediation_ref_ok(ref):
     (backticked occurrences do not count)."""
     if not ref:
         return False, ["--kind remediation requires --ref <defect-record-id> — the park, "
-                       "verifier finding, plan defect, CV or registry row this spec repairs "
-                       "(F-53)"]
+                       "verifier finding, plan defect, CV or registry row this spec repairs"
+                       ]
     shapes = ["park", "verifier_finding", "plan_defect", "cannot_validate", "obligation"]
     if not any(re.match(F["ids"][k], ref) for k in shapes):
         return False, ["--ref %r matches no defect-record shape (%s) — a remediation is "
-                       "justified by a recorded defect, and this id cannot be one (F-53)"
+                       "justified by a recorded defect, and this id cannot be one"
                        % (ref, ", ".join("ids." + k for k in shapes))]
     homes = [rp(F["gap_row"]["file"])]
     runs_dir = rp(P["runs_dir"]) if "runs_dir" in P else rp("runs")
@@ -2482,10 +2486,10 @@ def _remediation_ref_ok(ref):
         if re.search(r"(?<![`\w-])" + re.escape(ref) + r"(?![\w-])",
                      "\n".join(_mask_inline_code_doc(read(h)))):
             return True, ["remediation spec repairing recorded defect %s (found in %s) — "
-                          "exemption applies (F-53)" % (ref, os.path.relpath(h, ROOT))]
+                          "exemption applies" % (ref, os.path.relpath(h, ROOT))]
     return False, ["--ref %s resolves to NO recorded defect in runs/ or %s — a remediation "
-                   "justified by a record nobody can read is a feature spec wearing a flag "
-                   "(F-53)" % (ref, F["gap_row"]["file"])]
+                   "justified by a record nobody can read is a feature spec wearing a flag"
+                   % (ref, F["gap_row"]["file"])]
 
 
 # --------------------------------------------------------------------------
@@ -2576,8 +2580,8 @@ def gate_13(run_id=None):
                        "with proven verifies" % plan_rel]
     if sum(len(u["tasks"]) for u in plan["units"]) == 0:
         return False, ["%s parses into units but ZERO task rows — GATE-13 cannot lint verifies "
-                       "it cannot see; task ids must be fully qualified (%s) (F-13's shape, "
-                       "applied here before it applied)" % (plan_rel, F["ids"]["task"])]
+                       "it cannot see; task ids must be fully qualified (%s)"
+                       % (plan_rel, F["ids"]["task"])]
     msgs = []
     exempt = ps["task_verify_exempt_marker"]
     nv_name = ps["non_vacuity_column"]
@@ -2590,7 +2594,7 @@ def gate_13(run_id=None):
             continue   # F-107: no row of this unit changed since signing
         if u["tasks"] and not u.get("nv_header_seen"):
             msgs.append("unit %s's task table has no '%s' column — every Verify states the "
-                        "wrong answer it rejects, or the check is only believed to check (F-9)"
+                        "wrong answer it rejects, or the check is only believed to check"
                         % (u["id"], nv_name))
         for t in u["tasks"]:
             if amended_only is not None:
@@ -2606,7 +2610,7 @@ def gate_13(run_id=None):
             if t.get("header_n") and t.get("cells_n") != t["header_n"]:
                 msgs.append("task %s: %d columns expected, %d found — an unescaped '|' in a "
                             "cell (a shell pipe?). Escape it as \\| or route the command "
-                            "through a file (F-18); GATE-13 reads no cell of a shifted row"
+                            "through a file; GATE-13 reads no cell of a shifted row"
                             % (t["id"], t["header_n"], t["cells_n"]))
                 continue
             nv = (t.get("nonvac") or "").strip()
@@ -2621,7 +2625,7 @@ def gate_13(run_id=None):
                         msgs.append("task %s %s cell cites nothing runnable: '%s' — a proof "
                                     "names an ev: citation or an existing file (gate-4's rule; "
                                     "paths are repo-root-relative and are also tried at the "
-                                    "archive/resolved rewrite, prodsim/F-134, prodsim/F-128)"
+                                    "archive/resolved rewrite)"
                                     % (t["id"], nv_name, nv[:60]))
             # advisor/F-204 (v0.7.7): the marker accepts the idiom it NAMES
             # (`lint-ok: <idiom-key> — <reason>`), not every idiom of the cell.
@@ -2633,7 +2637,7 @@ def gate_13(run_id=None):
                     continue
                 marker_ok = idiom in marker_tail
                 unnamed = (" — the row carries '%s' and does not name this idiom's key after it: "
-                           "the marker accepts only the idiom it names (advisor/F-204)"
+                           "the marker accepts only the idiom it names"
                            % vl["accept_marker"]) if has_marker else ""
                 if re.search(pat, ver) and not marker_ok:
                     if idiom == "credential-default-expansion":
@@ -2645,18 +2649,18 @@ def gate_13(run_id=None):
                                     "default-substitution form reaching echo/printf: %r — when "
                                     "the variable IS set this prints its value into a committed, "
                                     "gate-swept document. Safe forms: ${V+word} or ${#V}. Or "
-                                    "accept deliberately and visibly with '%s %s — <reason>' "
-                                    "(platform/F-69)%s"
+                                    "accept deliberately and visibly with '%s %s — <reason>'"
+                                    "%s"
                                     % (t["id"], ver[:60], vl["accept_marker"], idiom, unnamed))
                         continue
                     msgs.append("task %s Verify matches inert idiom '%s' (each of these shipped "
                                 "a real vacuous check in pilot #1): %r — fix it, or accept THIS "
-                                "idiom deliberately and visibly with '%s %s — <reason>' (F-9)%s"
+                                "idiom deliberately and visibly with '%s %s — <reason>'%s"
                                 % (t["id"], idiom, ver[:60], vl["accept_marker"], idiom, unnamed))
     n = sum(len(u["tasks"]) for u in plan["units"])
     if amended_only is not None:
         note = ["plan is signed — rows signed at G2 are frozen; %d row(s) added or changed "
-                "since the signing commit were linted (prodsim/F-107)%s"
+                "since the signing commit were linted%s"
                 % (linted_amended, "" if linted_amended else " — signed, nothing amended")]
         if not msgs:
             return True, note + _subject_note("GATE-13", linted_amended)
@@ -2753,7 +2757,7 @@ def gate_14(paths=None, staged=False):
                             "'%s <reason>' on the line (it exempts that line only); "
                             "'%s <reason>' still admits a deliberate capture, visibly, by "
                             "exempting the whole FILE — every other line of it stops being "
-                            "scanned (platform/F-108, engine/F-158)"
+                            "scanned"
                             % (p, i, fld, ps["accept_line_marker"], ps["accept_marker"]))
     return (len(msgs) == 0), msgs + named_notes + _subject_note("GATE-14", in_scope)
 
@@ -2799,19 +2803,19 @@ def _named_paths(gate, paths, dropped_by=None, refuse_zero=True):
     for p in paths:
         if not os.path.isfile(rp(p)):
             refusals.append("%s --paths names %s, which does not exist — a misspelled path is not "
-                            "a smaller subject; correct the path or drop it from the call "
-                            "(prodsim/F-142)" % (gate, p))
+                            "a smaller subject; correct the path or drop it from the call"
+                            % (gate, p))
             continue
         why = dropped_by(p) if dropped_by else None
         if why:
             notes.append("note: --paths named %s and %s does NOT grade it (%s) — nothing in this "
-                         "result is about that file (prodsim/F-133)" % (p, gate, why))
+                         "result is about that file" % (p, gate, why))
             continue
         graded.append(p)
     if not graded and not refusals and refuse_zero:
         refusals.append("%s --paths named %d file(s) and graded 0 — an explicit request judged on "
-                        "nothing is not a pass; name a file this gate grades (prodsim/F-133, "
-                        "engine/F-125)" % (gate, len(paths)))
+                        "nothing is not a pass; name a file this gate grades"
+                        % (gate, len(paths)))
     return graded, notes, refusals
 
 
@@ -2820,8 +2824,8 @@ def _excluded_by(p):
     for pat in F.get("citation_scan_exclude", []):
         if fnmatch.fnmatch(p, pat):
             return ("citation_scan_exclude '%s'%s"
-                    % (pat, " — archived runs are graded under the vocabulary of their time, "
-                            "platform/F-65" if fnmatch.fnmatch(
+                    % (pat, " — archived runs are graded under the vocabulary of their time"
+                            if fnmatch.fnmatch(
                                 p, F["runs_layout"]["archive_dir"].rstrip("/") + "/*") else ""))
     return None
 
@@ -2938,10 +2942,10 @@ def _handback_targets(hb, paths, run_id, p5):
                     graded, ungraded = _delegate_partition(hb, matching_docs(dglobs))
                     return sorted(set(matching_docs(globs) + graded)), None, True, ungraded
                 return [], ["--run %s is ARCHIVED — graded at its last sweep before archival and "
-                            "at its own `sweep --p5 --run` (platform/F-65, DEV-R13-13); nothing "
+                            "at its own `sweep --p5 --run`; nothing "
                             "to check outside --p5" % run_id], False, []
             return None, ["--run %s names no directory under %s/ — a scan over a missing run "
-                          "judges nothing, and that is not a pass (ADV-R9-06)"
+                          "judges nothing, and that is not a pass"
                           % (run_id, P["runs_dir"])], False, []
         globs = [g.replace("*/", run_id + "/", 1) for g in globs]
         dglobs = [g.replace("*/", run_id + "/", 1) for g in dglobs]
@@ -3084,7 +3088,7 @@ def gate_15(paths=None, run_id=None, p5=False):
         if start is None:
             msgs.append("%s has no `## %s` section%s — the ORCH reads an agent report THROUGH its "
                         "hand-back (%s), never the body; open the report with one, ≤%d lines "
-                        "(FORMATS §4, v0.7.5 router-not-reader)"
+                        "(FORMATS §4, router-not-reader)"
                         % (p, hb["heading"],
                            " (line %d `%s` resembles one but does not match `%s`)"
                            % (near + 1, lines[near].strip(), hb["heading_pattern"]) if near is not None else "",
@@ -3105,7 +3109,7 @@ def gate_15(paths=None, run_id=None, p5=False):
         nbytes = len("\n".join(body).encode("utf-8"))
         if nbytes > hb["max_chars"]:
             msgs.append("%s hand-back is %d bytes, over the %d-byte bound — twenty long lines are a "
-                        "body with a heading on it (ADV-R13-02)" % (p, nbytes, hb["max_chars"]))
+                        "body with a heading on it" % (p, nbytes, hb["max_chars"]))
         if any(_FENCE_OPEN.match(ln) for ln in body):
             msgs.append("%s hand-back carries a fenced block — pastes and evidence live in the body, "
                         "below the hand-back; the ORCH must not have to read a paste to route"
@@ -3126,8 +3130,8 @@ def gate_15(paths=None, run_id=None, p5=False):
             val = hit.group(1).strip().strip("*_ ").strip()
             values[fld] = val
             if not val:
-                msgs.append("%s hand-back `%s:` is empty — write `%s: %s` when there is nothing "
-                            "(ADV-R13-04)" % (p, fld, fld, empty))
+                msgs.append("%s hand-back `%s:` is empty — write `%s: %s` when there is nothing"
+                            % (p, fld, fld, empty))
         # ADV-R13-04: ids and parked are id lists or `none`, not prose
         for fld, fams in (("ids", list(fam)), ("parked", hb["parked_families"])):
             val = values.get(fld)
@@ -3138,11 +3142,11 @@ def gate_15(paths=None, run_id=None, p5=False):
             bad = [m_.group(0) for m_ in idish.finditer(val)
                    if not any(v.fullmatch(m_.group(0)) for v in fam.values())]
             if not ok_fams:
-                msgs.append("%s hand-back `%s:` names no %s id (%s) — write `%s: %s` or the full ids "
-                            "(ADV-R13-04)" % (p, fld, "/".join(fams), val[:60], fld, empty))
+                msgs.append("%s hand-back `%s:` names no %s id (%s) — write `%s: %s` or the full ids"
+                            % (p, fld, "/".join(fams), val[:60], fld, empty))
             if bad:
                 msgs.append("%s hand-back `%s:` carries id-shaped token(s) that match no id family: %s "
-                            "— shorthands and placeholders are not ids (ADV-R13-04)"
+                            "— shorthands and placeholders are not ids"
                             % (p, fld, ", ".join(sorted(set(bad)))))
         # ADV-R13-01 / DEV-R13-03: fidelity to the rows beneath
         rest = _claim_text("\n".join(lines[end:]))
@@ -3188,15 +3192,15 @@ def gate_15(paths=None, run_id=None, p5=False):
         for i_ in sorted(defined - listed):
             msgs.append("%s body defines %s and the hand-back `ids:` does not name it — the ORCH "
                         "routes on `ids:` and never sees the body; every id this report allocates "
-                        "goes there (ADV-R13-01); an id of another unit, run or role at a line head "
-                        "is read as a citation and is not asked for (engine/F-130), and neither is "
+                        "goes there; an id of another unit, run or role at a line head "
+                        "is read as a citation and is not asked for, and neither is "
                         "a table row carrying an id that another report beside this one names on "
-                        "its `ids:` line (ADV-R16-06)" % (p, i_))
+                        "its `ids:` line" % (p, i_))
         body_text = rest
         for i_ in sorted(listed):
             if not re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(i_), body_text):
                 msgs.append("%s hand-back `ids:` names %s and the body never carries it — a hand-back "
-                            "summarises the rows below it, it does not allocate (ADV-R13-01)" % (p, i_))
+                            "summarises the rows below it, it does not allocate" % (p, i_))
         verdict = values.get("verdict", "")
         need = set()
         for kind, cells, colmap, header in _table_scan(below_heading.split("\n")):
@@ -3216,16 +3220,15 @@ def gate_15(paths=None, run_id=None, p5=False):
         for w in sorted(need):
             if not re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(w), verdict):
                 msgs.append("%s body carries a %s row and the hand-back `verdict:` (%s) does not say %s — "
-                            "a hand-back that contradicts its rows routes the ORCH wrong (ADV-R13-01, "
-                            "DEV-R13-03)" % (p, w, verdict[:60] or "empty", w))
+                            "a hand-back that contradicts its rows routes the ORCH wrong"
+                            % (p, w, verdict[:60] or "empty", w))
     tail = named_notes + _subject_note("GATE-15", scanned)
     if ungraded:
         # advisor/F-210 / prodsim/F-135: an ungraded delegate-shaped file is
         # VISIBLE — on a `subject:` line, so `sweep --summary` keeps it.
         tail.append("subject: %d file(s) under the delegate home carry no hand-back and were NOT "
                     "graded: %s%s — an ORCH record needs none; a delegate's report opens with "
-                    "`## %s` (then it is graded whatever its role word), FORMATS §9/§14 "
-                    "(advisor/F-210, prodsim/F-135)"
+                    "`## %s` (then it is graded whatever its role word), FORMATS §9/§14"
                     % (len(ungraded), ", ".join(ungraded[:8]),
                        " … (+%d)" % (len(ungraded) - 8) if len(ungraded) > 8 else "",
                        hb["heading"]))
@@ -3318,8 +3321,7 @@ def gate_7(p5=False, run_id=None):
                     # omitted ref was `int`, the load-bearing one.
                     msgs.append("run %s is archived but its branch refs survive (%d): %s%s — a "
                                 "second home for content the archive owns; delete local and "
-                                "remote wow/%s/* after the merge is confirmed (P5 step 3, "
-                                "platform/F-63)"
+                                "remote wow/%s/* after the merge is confirmed (P5 step 3)"
                                 % (run, len(leaked), ", ".join(leaked[:4]),
                                    " …" if len(leaked) > 4 else "", run))
         candidates = [cfg().get("main_branch")] if cfg().get("main_branch") \
@@ -3329,11 +3331,11 @@ def gate_7(p5=False, run_id=None):
         if main_ref is None:
             msgs.append("no published branch found (tried %s) — gate-7 --p5 cannot prove the run "
                         "branch is not behind it, and that is not a pass; set main_branch in "
-                        "wow.config.json (F-11)" % ", ".join(candidates))
+                        "wow.config.json" % ", ".join(candidates))
         elif not git("merge-base", "--is-ancestor", main_ref, "HEAD", rc=True):
             msgs.append("this branch is BEHIND %s — P5 step 5 regenerates permissions from this "
                         "tree and would silently drop grants that landed on %s via another lane; "
-                        "merge it in first (P5 step 0, F-11)" % (main_ref, main_ref))
+                        "merge it in first (P5 step 0)" % (main_ref, main_ref))
     for base, _dirs, files in os.walk(rp(P["runs_dir"])):
         if rl["jira_queue"] in files:
             p = os.path.join(base, rl["jira_queue"])
@@ -3363,7 +3365,7 @@ def gate_7(p5=False, run_id=None):
                                 citing.append("%s:%d" % (reg, i))
                     if citing:
                         notes_extra.append("%s is empty and %.0f days old but CITED by %s — retained, "
-                                           "not a stale stub (platform/F-80)" % (rel_note, age, ", ".join(citing[:3])))
+                                           "not a stale stub" % (rel_note, age, ", ".join(citing[:3])))
                         continue
                     msgs.append("%s has an empty result and is %.0f days old — stale stub, PO "
                                 "confirms deletion" % (rel_note, age))
@@ -3389,8 +3391,8 @@ def gate_7(p5=False, run_id=None):
     # an escrow failure); a registry that EXISTS and cannot be fully parsed is.
     if gap_rows is not None:
         for gp in gap_probs or []:
-            msgs.append("registry problem (escrow reads a registry it cannot fully parse): %s "
-                        "(prodsim/F-87)" % gp)
+            msgs.append("registry problem (escrow reads a registry it cannot fully parse): %s"
+                        % gp)
     gap_ids = {r["id_plain"] for r in (gap_rows or [])}
     _row_text = lambda r: " ".join(v for v in r.values() if isinstance(v, str))
     open_row_texts = [_row_text(r) for r in (gap_rows or []) if r["open"]]
@@ -3468,13 +3470,13 @@ def gate_7(p5=False, run_id=None):
                 # ADV-R10-09: the run exists — one level down, exactly where
                 # P5 filed it. Say so instead of sending the operator hunting.
                 msgs.append("--run %s is ARCHIVED (%s/%s) — outside --p5, archived runs are "
-                            "exempt from escrow (F-36) and are graded under the vocabulary of "
-                            "their time (platform/F-65); at --p5 the named run IS graded from "
-                            "the archive (platform/F-77, prodsim/F-88)"
+                            "exempt from escrow and are graded under the vocabulary of "
+                            "their time; at --p5 the named run IS graded from "
+                            "the archive"
                             % (run_id, rl["archive_dir"], run_id))
         else:
             msgs.append("--run %s names no directory under %s/ — an escrow over a missing "
-                        "run judges nothing, and that is not a pass (ADV-R9-06)"
+                        "run judges nothing, and that is not a pass"
                         % (run_id, P["runs_dir"]))
     # F-37 (v0.6.4): the finding log keeps pace and the write-up document does
     # not — twice, with the first occurrence predicting the second. At publish,
@@ -3496,7 +3498,7 @@ def gate_7(p5=False, run_id=None):
                 fid = lm.group(1)
                 if fid not in corpus:
                     msgs.append("%s logs %s but %s/ holds no write-up for it — a log row a "
-                                "maintainer cannot act on is drift the process predicted (F-37)"
+                                "maintainer cannot act on is drift the process predicted"
                                 % (fbk["log"], fid, fbk["writeups_dir"]))
         # platform/F-80 (v0.7.4): P5 step 4's GC deleted seven files that
         # registry rows cited as their PROOF, and the loss was invisible for
@@ -3522,7 +3524,7 @@ def gate_7(p5=False, run_id=None):
                                 "cited path nor the archive rewrite — a registry row's proof "
                                 "has been deleted; a deleted proof looks exactly like a proof "
                                 "that never existed, so publish is refused until the citation "
-                                "is repaired or the row re-evidenced (platform/F-80; the "
+                                "is repaired or the row re-evidenced (the "
                                 "archive rewrite = runs/<id>/x resolved at runs/archive/<id>/x, "
                                 "and runs/debug/x at runs/debug/resolved/x; the repair rule "
                                 "distinguishes moved from deleted: FORMATS §3)"
@@ -3673,14 +3675,14 @@ def gate_7(p5=False, run_id=None):
             notes_extra.append("%s: %d own-run CV id(s) mentioned, never recorded — no `<id>:` block, "
                                "heading, table row or hand-back `ids:` line names them, so no "
                                "registry row is owed: %s%s (a real carry-forward gets its FORMATS §5 "
-                               "block; prodsim/F-118)"
+                               "block)"
                                % (os.path.relpath(base, ROOT), len(mentioned_only),
                                   ", ".join(mentioned_only[:4]),
                                   " …" if len(mentioned_only) > 4 else ""))
         foreign_cvs -= foreign_refused
         if foreign_cvs:
             notes_extra.append("%s: %d CV id(s) of OTHER runs quoted — mentions here, judged at their "
-                               "own run's P5 (prodsim/F-118): %s%s"
+                               "own run's P5: %s%s"
                                % (os.path.relpath(base, ROOT), len(foreign_cvs),
                                   ", ".join(sorted(foreign_cvs)[:3]),
                                   " …" if len(foreign_cvs) > 3 else ""))
@@ -3702,20 +3704,20 @@ def gate_7(p5=False, run_id=None):
                             "its discharge — a discharged record's row carries its creation ev: "
                             "AND its discharge ev: in the ev cell (%d distinct citations), or a "
                             "PO ruling ev:attest{PO: Q \"…\" A \"…\" @date}; add the discharge "
-                            "citation to the row (escrow, FORMATS §12; advisor/F-209, ADV-R15a-04)"
+                            "citation to the row (escrow, FORMATS §12)"
                             % (src_rel, cv, F["gap_row"]["file"], es["discharged_min_citations"]))
                 continue
             if closed and not evidenced:
                 msgs.append("%s marks %s discharged WITHOUT an ev: citation — an unevidenced "
                             "closure is an assertion, and the record stays escrow-demanded "
-                            "until it cites the event that closed it (F-51; note a backticked "
-                            "or fenced ev: is a MENTION and does not satisfy this, PF-a)"
+                            "until it cites the event that closed it (note a backticked "
+                            "or fenced ev: is a MENTION and does not satisfy this)"
                             % (src_rel, cv))
                 continue
             msgs.append("%s records %s but %s has no ROW with that id — an obligation "
                         "living only in an archivable run (escrow, FORMATS §12; a mention "
                         "in another row's prose is not a row; a record discharged in-run "
-                        "carries 'discharged: <date> ev:…' in its block, F-51)"
+                        "carries 'discharged: <date> ev:…' in its block)"
                         % (src_rel, cv, F["gap_row"]["file"]))
         # CV id policy (OBL-PKG-13): inside its own run's report the shorthand
         # CV-<nn> is legal and resolves to the run's full id — the durable
@@ -3767,17 +3769,17 @@ def gate_7(p5=False, run_id=None):
                 if any(c and not e for c, e in verdicts):
                     msgs.append("%s uses shorthand %s for %s, which is marked discharged "
                                 "WITHOUT an ev: citation — an unevidenced closure is an "
-                                "assertion, and the record stays escrow-demanded (F-51, "
-                                "prodsim/F-102)" % (src_rel, m.group(0), ", ".join(stands_for)))
+                                "assertion, and the record stays escrow-demanded"
+                                % (src_rel, m.group(0), ", ".join(stands_for)))
                     continue
                 msgs.append("%s uses shorthand %s but %s has no full-form row "
                             "CV-%s-[U<n>-]%s — the short form is run-local; the registry "
                             "keeps the id that outlives the run (OBL-PKG-13; a record "
                             "discharged in-run carries 'discharged: <date> ev:…' in its "
-                            "block, F-51/prodsim/F-102)%s"
+                            "block)%s"
                             % (src_rel, m.group(0), F["gap_row"]["file"], this_run, nn,
                                " — a row for it exists but is STRUCK without evidence of its "
-                               "discharge (advisor/F-209, ADV-R15a-04)"
+                               "discharge"
                                if any(_want(g) for g in bare_ids) else ""))
         # prodsim/F-105 (v0.7.5): two verifiers of one unit (a fix-wave delta
         # verifier and an amendment delta verifier) each took "the next free
@@ -3844,12 +3846,12 @@ def gate_7(p5=False, run_id=None):
                 msgs.append("%s is DEFINED in %d report files (%s) — one id, two findings; a "
                             "verifier allocates in its own segment (VF-U<n>-<nn> for a unit's "
                             "verifier, VF-AM<nn>-<nn> for an amendment's delta verifier) so "
-                            "parallel verifiers cannot collide (prodsim/F-105, platform/F-93)%s"
+                            "parallel verifiers cannot collide%s"
                             % (vf_id, len(homes), ", ".join(sorted(homes)),
                                " — delegates share the ORCH segment: the next `orch/` report "
                                "continues from the highest VF-ORCH id already allocated, lists "
                                "only its own in `ids:` and carries an earlier one in a table "
-                               "row or a sentence (ADV-R16-06)"
+                               "row or a sentence"
                                if _id_segment(vf_id) == dsc["reports"][-1]["segment"] else ""))
         sv = F["status_vocab"]
         # prodsim/F-87b (v0.7.4): DEFERRED discovery over RAW text parsed a
@@ -3903,13 +3905,13 @@ def gate_7(p5=False, run_id=None):
                                     "ev: in the ev cell (%d citations), or a PO ruling "
                                     "ev:attest{PO: Q \"…\" A \"…\" @date}; add the discharge "
                                     "citation to the row — do not edit the report (escrow, "
-                                    "FORMATS §12; advisor/F-209)"
+                                    "FORMATS §12)"
                                     % (src_rel, rid, F["gap_row"]["file"],
                                        es["discharged_min_citations"]))
                     else:
                         msgs.append("%s defers %s and no OPEN row in %s references it "
                                     "(escrow, FORMATS §12; a row struck WITH its discharge "
-                                    "evidence also satisfies this — advisor/F-209)"
+                                    "evidence also satisfies this)"
                                     % (src_rel, rid, F["gap_row"]["file"]))
             elif p5 and src_rel == rr_rel and kind == "row" \
                     and any(c.strip().upper() == "OPEN" for c in status_cells):
@@ -3926,7 +3928,7 @@ def gate_7(p5=False, run_id=None):
             notes_extra.append("%s leaves %d task row(s) OPEN with no registry row referencing them: "
                                "%s%s — an OPEN item is not carried past archival (only DEFERRED and "
                                "CV records are escrowed); if the work is still owed, give it a %s "
-                               "row before the run is archived (advisory; advisor/F-208)"
+                               "row before the run is archived (advisory)"
                                % (rr_rel, len(open_unescrowed), ", ".join(open_unescrowed[:4]),
                                   " …" if len(open_unescrowed) > 4 else "", F["gap_row"]["file"]))
         # prodsim/F-123 (v0.7.7, DESIGN — advisory form): a tracker op queued as
@@ -3955,7 +3957,7 @@ def gate_7(p5=False, run_id=None):
                 notes_extra.append("%d open checkbox item(s) name a tracker key outside %s: %s%s — an "
                                    "op queued in prose is applied by nothing; move it to "
                                    "runs/%s/%s (where the escrow counts it) or tick it "
-                                   "(advisory; prodsim/F-123)"
+                                   "(advisory)"
                                    % (len(prose_ops), rl["jira_queue"], ", ".join(prose_ops[:4]),
                                       " …" if len(prose_ops) > 4 else "", this_run, rl["jira_queue"]))
         # Escrow third class (verifier F8): an audit-trigger HIT recorded in a
@@ -3973,7 +3975,7 @@ def gate_7(p5=False, run_id=None):
             if at_id not in recorded:
                 msgs.append("%s records no %s row in its `## %s` table%s — every registered trigger "
                             "is recorded at P4 step 5 (an unrecorded trigger is not a miss; it is "
-                            "unrecorded, ADV-R13-06)"
+                            "unrecorded)"
                             % (rr_rel, at_id, F["audit_triggers"]["report_section"],
                                "" if sec else " (no such section)"))
         if sec:
@@ -3994,7 +3996,7 @@ def gate_7(p5=False, run_id=None):
                         and not re.search(F["evidence"]["types"]["cmd"], _mask_inline_code(row_line)):
                     msgs.append("%s records %s = %d without an ev:cmd{…} citation on the row — the "
                                 "figure is reproducible only from a runnable command over a stated "
-                                "range (prodsim/F-91, platform/F-101; a list of names or a prose "
+                                "range (a list of names or a prose "
                                 "filter is not re-derivable)" % (rr_rel, at_id, val))
                 # prodsim/F-98 (v0.7.5): the escrow asked only whether ANY open
                 # row mentioned the trigger id — a row about the counting rule
@@ -4011,28 +4013,28 @@ def gate_7(p5=False, run_id=None):
                     msgs.append("%s records %s = %d (%s %s threshold %s) — a trigger hit is an "
                                 "owed audit; it needs an OPEN %s row naming BOTH %s and the run "
                                 "%s (a row that mentions the trigger about another run or about "
-                                "its counting rule is not this hit's record, prodsim/F-98), or "
-                                "the obligation retires with the archived run (F8, escrow third "
+                                "its counting rule is not this hit's record), or "
+                                "the obligation retires with the archived run (escrow third "
                                 "class)%s" % (rr_rel, at_id, val, spec["comparator"],
                                             "over" if hit else "under", spec["threshold"],
                                             F["gap_row"]["file"], at_id, this_run,
                                             " — a row naming both exists but is STRUCK without "
                                             "evidence: a discharged or PO-overruled hit's row "
                                             "carries the discharge ev: beside its creation ev:, or "
-                                            "ev:attest{PO: Q \"…\" A \"…\" @date} (prodsim/F-137)"
+                                            "ev:attest{PO: Q \"…\" A \"…\" @date}"
                                             if any(names_hit(t) for t in bare_closed_row_texts)
                                             else " (a struck row satisfies this only WITH its "
-                                                 "discharge evidence or a PO ruling in Q/A form, "
-                                                 "prodsim/F-137)"))
+                                                 "discharge evidence or a PO ruling in Q/A form)"
+                                                 ))
     if run_id is not None and runs_walked == 0 and os.path.isdir(escrow_root):
         msgs.append("--run %s walked 0 runs — no %s and no reports/*-verify.md under it; "
-                    "an escrow that judged nothing is not a pass (ADV-R9-06)"
+                    "an escrow that judged nothing is not a pass"
                     % (run_id, rr_name))
     notes = _subject_note("GATE-7", runs_walked) + notes_extra
     for d in verify_only_dirs:
         notes.append("%s has verify reports but no %s — the escrow cannot judge it "
                      "(mid-flight, or a run that died after verify?); name it with "
-                     "--run to force judgment (ADV-R9-06)" % (d, rr_name))
+                     "--run to force judgment" % (d, rr_name))
     return (len(msgs) == 0), msgs + notes
 
 
@@ -4243,7 +4245,7 @@ def gate_8(run_id, boundary=None):
     if plan["units"] and sum(len(u["tasks"]) for u in plan["units"]) == 0:
         msgs.append("plan declares %d unit(s) and ZERO parseable task rows — task ids must be "
                     "fully qualified (%s); a task list the schema cannot read is not a task "
-                    "list with nothing to check (F-13)"
+                    "list with nothing to check"
                     % (len(plan["units"]), F["ids"]["task"]))
     # F-28 (v0.6.3): the unit section is the only channel to an executor, so
     # normative language outside every unit and outside the Contracts block
@@ -4303,9 +4305,9 @@ def gate_8(run_id, boundary=None):
                     extra = ("; if this is a descriptive schema header field, not a rule, its "
                              "key belongs in plan_schema.preamble_fields — a PACKAGE change: "
                              "file it upstream rather than editing formats.json, which the "
-                             "next upgrade overwrites (ADV-R10-05, DEV-R11-14)")
+                             "next upgrade overwrites")
                 msgs.append("%s:%d normative language outside a unit section or the "
-                            "'## %s' block reaches NO executor manifest (F-28): '%s' — move "
+                            "'## %s' block reaches NO executor manifest: '%s' — move "
                             "the rule where its audience will be handed it%s"
                             % (os.path.relpath(path, ROOT), ln_no, ps["contracts_section"],
                                ln.strip()[:70], extra))
@@ -4339,7 +4341,7 @@ def gate_8(run_id, boundary=None):
             if g.startswith("/") or "." in gsegs or ".." in gsegs:
                 msgs.append("%s: %s owns '%s', which is not a plain repo-relative path — a leading "
                             "`/` or `./` or a `..` segment is read by no ownership check as the "
-                            "path it reaches; write the path as git lists it (ADV-R15a-06)"
+                            "path it reaches; write the path as git lists it"
                             % (rel, u["id"], g))
                 continue
             for f in files:
@@ -4357,7 +4359,7 @@ def gate_8(run_id, boundary=None):
                 elif run_id and _reaches(g, _inst(orch)):
                     msgs.append("%s claims ORCH-owned path '%s' (it reaches %s, %s) — a unit "
                                 "writes only its own reports/%s.md and evidence/%s/ under the run "
-                                "(FORMATS §9; ADV-R15a-06)"
+                                "(FORMATS §9)"
                                 % (u["id"], g, _inst(orch), orch, u["id"], u["id"]))
                     break
             # prodsim/F-131 (v0.7.7): a delta verifier's report and captures are
@@ -4367,7 +4369,7 @@ def gate_8(run_id, boundary=None):
                         (run_id and _reaches(g, _inst(dv))):   # ADV-R15a-06
                     msgs.append("%s: %s owns '%s', which is a plan amendment's delta-verifier "
                                 "path (%s) — nobody's unit output: drop it from owns:, and "
-                                "declare it under inputs: if the unit reads it (prodsim/F-131)"
+                                "declare it under inputs: if the unit reads it"
                                 % (rel, u["id"], g, dv))
                     break
             # engine/F-127 (v0.7.7): FORMATS §9 — under runs/ a unit writes its
@@ -4387,7 +4389,7 @@ def gate_8(run_id, boundary=None):
                     msgs.append("%s: %s owns '%s', which is under %s — %s, not this run (%s). A "
                                 "unit writes only runs/%s/reports/%s.md and runs/%s/evidence/%s/ "
                                 "(FORMATS §9): drop the entry, or declare the path under inputs: "
-                                "if the unit only reads it (engine/F-127)"
+                                "if the unit only reads it"
                                 % (rel, u["id"], g, "/".join(segs[:2]),
                                    "a reserved directory" if run_seg in reserved
                                    else "another run's tree",
@@ -4397,8 +4399,7 @@ def gate_8(run_id, boundary=None):
                     if um and um.group(1) != u["id"]:
                         msgs.append("%s: %s owns '%s', which is %s's report or evidence — a unit "
                                     "writes only its own reports/%s.md and evidence/%s/ (FORMATS "
-                                    "§9): give the path to %s, or declare it under inputs: "
-                                    "(engine/F-127)"
+                                    "§9): give the path to %s, or declare it under inputs:"
                                     % (rel, u["id"], g, um.group(1), u["id"], u["id"], um.group(1)))
                     elif next((o for o in plan["units"] if o["id"] != u["id"] and any(
                             _reaches(g, c) for c in _unit_paths(o["id"]))), None) is not None:
@@ -4406,8 +4407,7 @@ def gate_8(run_id, boundary=None):
                             _reaches(g, c) for c in _unit_paths(o["id"])))
                         msgs.append("%s: %s owns '%s', which reaches %s's report or evidence — a "
                                     "unit writes only its own reports/%s.md and evidence/%s/ "
-                                    "(FORMATS §9): narrow the entry to this unit's own paths "
-                                    "(engine/F-127, ADV-R15a-06)"
+                                    "(FORMATS §9): narrow the entry to this unit's own paths"
                                     % (rel, u["id"], g, other, u["id"], u["id"]))
                     elif not um and tail and not any(
                             fnmatch.fnmatch(g, o) or fnmatch.fnmatch(g + "/", o)
@@ -4417,7 +4417,7 @@ def gate_8(run_id, boundary=None):
     if own_notes:
         notes.append("note: %d owns: entr%s under %s/ outside the owning unit's own "
                      "reports/<unit>*.md and evidence/<unit>/ (FORMATS §9) — not refused in this "
-                     "release, reported so the next plan homes them: %s%s (engine/F-127)"
+                     "release, reported so the next plan homes them: %s%s"
                      % (len(own_notes), "y is" if len(own_notes) == 1 else "ies are",
                         P["runs_dir"].rstrip("/"), "; ".join(own_notes[:3]),
                         " …" if len(own_notes) > 3 else ""))
@@ -4525,8 +4525,8 @@ def gate_8(run_id, boundary=None):
         d = u["fields"].get("dispatched_at_wave")
         if d and _consumes_at(u) == _wave(u):
             msgs.append("%s declares dispatched_at_wave: %s, which is not LATER than its wave: %d "
-                        "— a re-dispatch runs at a later boundary or it is not a re-dispatch "
-                        "(prodsim/F-104)" % (u["id"], d, _wave(u)))
+                        "— a re-dispatch runs at a later boundary or it is not a re-dispatch"
+                        % (u["id"], d, _wave(u)))
         for inp in u.get("inputs") or []:
             # prodsim/F-108 (v0.7.5): an input under an ORCH-owned glob has no
             # producer UNIT by design — it is accepted here and its existence
@@ -4545,13 +4545,13 @@ def gate_8(run_id, boundary=None):
                     msgs.append("%s: %s (cut at wave %d) declares input '%s @wave-%d' — the state "
                                 "named is not from a STRICTLY LOWER wave than the unit's own cut, "
                                 "so it cannot be on the unit's branch: name a lower wave, or move "
-                                "the unit (advisor/F-203)"
+                                "the unit"
                                 % (rel, u["id"], _consumes_at(u), inp, qn))
                 elif not _exists_now(inp):
                     msgs.append("%s: %s declares input '%s @wave-%d' — declared as of wave %d but "
                                 "the path is not tracked at HEAD and not on %s: a state qualifier "
                                 "names a file that already exists; an input still to be written "
-                                "is declared bare and needs a lower-wave producer (advisor/F-203)"
+                                "is declared bare and needs a lower-wave producer"
                                 % (rel, u["id"], inp, qn, qn, int_ref))
                 continue
             producers = [v for v in plan["units"] if v["id"] != u["id"]
@@ -4562,10 +4562,10 @@ def gate_8(run_id, boundary=None):
             if not producers:
                 msgs.append("%s declares input '%s' that NO other unit owns — the input has "
                             "no producer, so the executor meets a missing path and the good "
-                            "outcome is only a park (F-58; an ORCH-written record is declarable "
-                            "when it sits under an ORCH-owned path, prodsim/F-108; a delta "
-                            "verifier's report or evidence/AM-<nn>/ capture likewise, "
-                            "prodsim/F-131)" % (u["id"], inp))
+                            "outcome is only a park (an ORCH-written record is declarable "
+                            "when it sits under an ORCH-owned path; a delta "
+                            "verifier's report or evidence/AM-<nn>/ capture likewise)"
+                            % (u["id"], inp))
                 continue
             deliver = [v for v in producers if _avail(v, inp) < _consumes_at(u)]
             if not deliver:
@@ -4573,18 +4573,17 @@ def gate_8(run_id, boundary=None):
                 if _redispatched(v0) and not _exists_now(inp):
                     why = (" — '%s' exists neither at HEAD nor on %s, so only %s's re-dispatch can "
                            "write it and it counts from wave %d: move the consumer to a later "
-                           "wave; an output of %s's first pass is one that already exists "
-                           "(advisor/F-202, prodsim/F-126, engine/F-139)"
+                           "wave; an output of %s's first pass is one that already exists"
                            % (inp, int_ref, v0["id"], _consumes_at(v0), v0["id"]))
                 elif _exists_now(inp):
                     why = (" — the path exists now: if the unit reads the state it has at a lower "
-                           "wave, declare `%s @wave-<n>` (advisor/F-203)" % inp)
+                           "wave, declare `%s @wave-<n>`" % inp)
                 else:
                     why = ""
                 msgs.append("%s (wave %d%s) declares input '%s' produced by %s (%s) — not "
                             "a STRICTLY LOWER wave, so the input cannot be on the consumer's "
-                            "branch under the wave-cut model (F-58: the same-wave-producer "
-                            "case adversarial review missed twice)%s"
+                            "branch under the wave-cut model"
+                            "%s"
                             % (u["id"], _wave(u),
                                ", consuming at wave %d" % _consumes_at(u)
                                if _consumes_at(u) != _wave(u) else "",
@@ -4596,8 +4595,7 @@ def gate_8(run_id, boundary=None):
                     if _redispatched(v) and _consumes_at(v) == _consumes_at(u):
                         notes.append("note: %s is cut at wave %d, the boundary %s is re-dispatched "
                                      "at — it reads '%s' as %s's wave-%d pass left it; a consumer "
-                                     "of what the re-dispatch writes belongs at a later wave "
-                                     "(advisor/F-202, prodsim/F-126, engine/F-139)"
+                                     "of what the re-dispatch writes belongs at a later wave"
                                      % (u["id"], _consumes_at(u), v["id"], inp, v["id"], _wave(v)))
     if boundary is not None:
         try:
@@ -4610,20 +4608,19 @@ def gate_8(run_id, boundary=None):
             if _consumes_at(u) != bwave:
                 continue
             checked += 1
-            fid = "prodsim/F-108" if kind == "ORCH-owned" else "prodsim/F-131"
             if not int_exists:
                 msgs.append("%s is cut at wave %d and declares %s input '%s', but the "
                             "integration branch %s does not exist yet — cut int from the run base "
-                            "first (P3 branch model), then write the record there (%s)"
-                            % (u["id"], bwave, kind, inp, int_ref, fid))
+                            "first (P3 branch model), then write the record there"
+                            % (u["id"], bwave, kind, inp, int_ref))
                 continue
             if not _on_int(inp):
                 msgs.append("%s is cut at wave %d and declares %s input '%s', which does "
                             "not exist on %s — the %s BEFORE the consuming "
-                            "wave is cut, or the dispatch is held (%s)"
+                            "wave is cut, or the dispatch is held"
                             % (u["id"], bwave, kind, inp, int_ref,
                                "ORCH writes the record" if kind == "ORCH-owned"
-                               else "delta verifier's output is merged to int", fid))
+                               else "delta verifier's output is merged to int"))
         boundary_note = ["boundary %d: %d ORCH-owned or delta-verifier input(s) checked on %s"
                          % (bwave, checked, int_ref)]
     else:
@@ -4704,7 +4701,7 @@ def gate_8(run_id, boundary=None):
                 has_marker = accept in " ".join(
                     (t.get(k) or "") for k in ("action", "verify", "nonvac"))
                 unnamed = (" — the row carries '%s' and does not name this after it: the marker "
-                           "exempts only the paths and ids it names (advisor/F-204)" % accept
+                           "exempts only the paths and ids it names" % accept
                            ) if has_marker else ""
                 if frozen_rows is not None and frozen_rows.get(t["id"]) == (
                         (t.get("verify") or "").strip(), (t.get("nonvac") or "").strip(),
@@ -4740,7 +4737,7 @@ def gate_8(run_id, boundary=None):
                                 "deliver: not tracked at HEAD, not under this unit's owns:/inputs:, "
                                 "not owned by a lower-wave unit — a clause pointing at nothing "
                                 "survives review and fails at execution; declare it, or accept "
-                                "THIS path deliberately with '%s %s — <reason>' (platform/F-97)%s"
+                                "THIS path deliberately with '%s %s — <reason>'%s"
                                 % (u["id"], t["id"], pth, accept, pth, unnamed))
                 for kind in reads_fmt["id_kinds"]:
                     pat = F["ids"][kind].strip("^$")
@@ -4755,7 +4752,7 @@ def gate_8(run_id, boundary=None):
                             continue   # advisor/F-204: named after the marker
                         msgs.append("%s task %s names %s and nothing in the plan or the run tree "
                                     "allocates it — an id a clause references is a row somewhere, "
-                                    "or the clause points at nothing (platform/F-97)%s"
+                                    "or the clause points at nothing%s"
                                     % (u["id"], t["id"], rid, unnamed))
 
     # (c) every auto task has a verify command, in the column the header names
@@ -4780,15 +4777,15 @@ def gate_8(run_id, boundary=None):
                 if re.search(r"\.T", tid):
                     msgs.append("%s task id %r cannot be expressed as a [T:] trailer — the "
                                 "legal form is <run-id>.T<nn> with an optional letter suffix "
-                                "(ids.task); signed against this id, the task is uncommittable "
-                                "(F-39)" % (u["id"], tid))
+                                "(ids.task); signed against this id, the task is uncommittable"
+                                % (u["id"], tid))
                 else:
                     # OBL-PKG-20 / audit §5.4: with admission by table
                     # membership, an unreadable id is an INVALID task, loudly
                     # — no longer an invisible row whose verify nothing reads.
                     msgs.append("%s task id %r is not a fully-qualified task id (ids.task: "
                                 "<run-id>.T<nn> with an optional letter suffix) — the row is "
-                                "real work no [T:] trailer can commit (F-13/F-39)"
+                                "real work no [T:] trailer can commit"
                                 % (u["id"], tid))
             # F-18 (v0.6.4): a row whose cell count disagrees with its header
             # parses into a DIFFERENT table than the one written, and every
@@ -4796,7 +4793,7 @@ def gate_8(run_id, boundary=None):
             if t.get("header_n") and t["cells_n"] != t["header_n"]:
                 msgs.append("%s task %s: %d columns expected, %d found — an unescaped '|' in a "
                             "cell (a shell pipe?). Escape it as \\| or route the command "
-                            "through a file (F-18)"
+                            "through a file"
                             % (u["id"], t["id"], t["header_n"], t["cells_n"]))
             if not ps.get("task_verify_required"):
                 break
@@ -5040,13 +5037,12 @@ def _tokenless_g4(gate, run_id, a, recs, plan_rel):
                 "Add the gate token: `signed: %s <date> ev:jira{KEY-nn}` — a further header line, "
                 "in any order; when this run's close line is already there WITHOUT the token (the "
                 "pre-0.7.7 P4 Close wording), put the token on that line (`signed: <date> …` → "
-                "`signed: %s <date> …`): a signature line is not content, no AM record is owed "
-                "(ADV-R16-02, DOC-R15-02, prodsim/F-119)"
+                "`signed: %s <date> …`): a signature line is not content, no AM record is owed"
                 % (gate, run_id, a, gate, why, gate, gate)), None
     return None, ("%s closes on a legacy TOKENLESS record: %s is the v<N+1> run %s added%s, its "
                   "header carries exactly one `signed:` record and that record is not in %s's "
                   "header. NOT PROVED: that the one line signs %s — only the token says so; new "
-                  "sign-offs carry it (ADV-R16-02)"
+                  "sign-offs carry it"
                   % (gate, a, run_id,
                      " (absent before %s)" % anchor[:7] if anchor else
                      " (its PLAN is not committed, so 'added by this run' was not checked)",
@@ -5066,7 +5062,7 @@ def _iteration_binding(gate, run_id, a, recs):
     n_now = sum(1 for r in recs if r.group(1) == gate)
     plan_tpl = fill(F["plan_schema"]["file"], run_id=run_id)
     plan_rel = _resolve_target(plan_tpl)
-    skip = "%s iteration binding not checked: %%s (prodsim/F-119)" % gate
+    skip = "%s iteration binding not checked: %%s" % gate
     if plan_rel is not None and _walk_archived(plan_rel):
         return None, skip % ("run %s is archived — a closed run is not re-graded" % run_id)
     if not n_now:
@@ -5085,7 +5081,7 @@ def _iteration_binding(gate, run_id, a, recs):
     n_then = _count(g2)
     if n_now > n_then:
         return None, ("%s record is this iteration's: %d %s record(s) in %s when run %s's PLAN "
-                      "was signed (%s), %d now (prodsim/F-119)"
+                      "was signed (%s), %d now"
                       % (gate, n_then, gate, a, run_id, g2[:7], n_now))
     if n_then > _count("%s~1" % g2):
         return None, skip % ("the %s record and the PLAN signature landed in ONE commit (%s, a "
@@ -5098,13 +5094,14 @@ def _iteration_binding(gate, run_id, a, recs):
             "a previous iteration's sign-off does not close this one, and this run's line is "
             "ADDED, never written over the previous one (replacing a line leaves the count "
             "where it was); add THIS run's own `signed: %s <date> ev:jira{KEY-nn}` line to "
-            "the header (a further line, in any order) (prodsim/F-119)"
+            "the header (a further line, in any order)"
             % (gate, run_id, a, gate, g2[:7], n_then, gate, n_now, gate)), None
 
 
 def gate_9(artifacts=None, gate=None, run_id=None, spec=None):
     jm = F["jira_mapping"]
     msgs = []
+    am_refusals = []
 
     if gate:
         if gate not in jm["closing_gates"]:
@@ -5114,8 +5111,8 @@ def gate_9(artifacts=None, gate=None, run_id=None, spec=None):
         if not a:
             if run_id:
                 return False, ["%s cannot resolve its governing %s from run %s (no plan, or no "
-                               "spec: header) — refusing to guess from a glob; pass --spec "
-                               "(F-15)" % (gate, jm["closing_gates"][gate], run_id)]
+                               "spec: header) — refusing to guess from a glob; pass --spec"
+                               % (gate, jm["closing_gates"][gate], run_id)]
             return False, ["%s closes against a %s artifact, and none was found — pass --spec or "
                            "--run" % (gate, jm["closing_gates"][gate])]
         atxt = read(rp(a))
@@ -5129,7 +5126,7 @@ def gate_9(artifacts=None, gate=None, run_id=None, spec=None):
                 # left the operator with a true statement and no route.
                 hint = ("; note G4 resolved the highest successor spec — if the signed "
                         "record lives in an earlier version, pass --spec with the file "
-                        "that carries it (prodsim/F-76, ADV-R9-10)")
+                        "that carries it")
             return False, ["%s cannot close: %s has no 'signed: [G<n>] <date> ev:jira{KEY-nn}' "
                            "record in its header%s" % (gate, a, hint)]
         # F-15 (v0.6.3): the record used to carry no gate token, so any gate's
@@ -5154,17 +5151,17 @@ def gate_9(artifacts=None, gate=None, run_id=None, spec=None):
                     hint = ("; this spec is `kind: %s`, which reconciles IN PLACE (P4 step 3) — "
                             "there is no v<N+1>: the G4 sign-off is a further `signed: G4 <date> "
                             "ev:jira{KEY-nn}` line in THIS header, beside the %s record, in any "
-                            "order (engine/F-162)" % (km.group(1), "/".join(tokens)))
+                            "order" % (km.group(1), "/".join(tokens)))
                 else:
                     # prodsim/F-76 fix 4: the refusal names the likely cause — the
                     # reader was debugging a true statement about the wrong file.
                     hint = ("; note G4 closes against the RECONCILED spec v<N+1>, which the plan "
                             "does not name — if this resolved to v<N>, pass --spec with the "
-                            "reconciled spec (prodsim/F-76)")
+                            "reconciled spec")
             said = ("its record signs %s, not %s" % (tokens[0], gate) if len(tokens) == 1 else
                     "its records sign %s — none signs %s" % (", ".join(tokens), gate))
             return False, ["%s cannot close against %s: %s — a sign-off attests the gate it "
-                           "names (F-15)%s" % (gate, a, said, hint)]
+                           "names%s" % (gate, a, said, hint)]
         if run_id and gate in jm.get("iteration_bound_gates", []):
             refusal, note = _iteration_binding(gate, run_id, a, recs)
             if refusal:
@@ -5263,7 +5260,7 @@ def gate_9(artifacts=None, gate=None, run_id=None, spec=None):
                         # forever). The next id is this document's highest + 1
                         # (FORMATS §1: each document numbers its own).
                         nxt = max([int(x.rsplit("-", 1)[1]) for x in now_ids] or [0]) + 1
-                        msgs.append("%s was modified after the commit that introduced its signed: "
+                        am_drift = ("%s was modified after the commit that introduced its signed: "
                                     "record and its AM-<nn> count did not grow across the latest "
                                     "content modification — %s (%d record line(s) before this "
                                     "change, %d after) — an amendment "
@@ -5271,13 +5268,15 @@ def gate_9(artifacts=None, gate=None, run_id=None, spec=None):
                                     "record LINE `AM-%02d — <YYYY-MM-DD> — <who> — <what changed; widens "
                                     "scope: yes/no>` (only this shape counts, FORMATS §1; a citation of "
                                     "another document's AM-nn does not; a repair of an existing "
-                                    "amendment may instead add a further dated line under ITS id, "
-                                    "prodsim/F-132; a signature-only commit and a pure archive "
-                                    "re-point are not modifications, engine/F-124); the "
+                                    "amendment may instead add a further dated line under ITS id"
+                                    "; a signature-only commit and a pure archive "
+                                    "re-point are not modifications); the "
                                     "signature line and the text it signs are otherwise drifting "
-                                    "apart with no trace (F-29, platform/F-71, advisor/F-205)"
+                                    "apart with no trace"
                                     % (a, where, len(prev_ids), len(now_ids), nxt))
-    bad = [m for m in msgs if "claims SIGNED" in m or "not SIGNED" in m or "F-29" in m]
+                        msgs.append(am_drift)
+                        am_refusals.append(am_drift)
+    bad = [m for m in msgs if "claims SIGNED" in m or "not SIGNED" in m or m in am_refusals]
     # platform/F-85 (v0.7.5): the registry called GATE-9 always-one-subject
     # "by design" — true of the --gate form, false of the form every sweep
     # runs, which iterates a glob-derived list and said nothing about its
@@ -5424,7 +5423,7 @@ def _walk_po_rows(wtxt):
     """DEV-R15-02 (R15b): every walk row whose `tier` cell says PO, with its
     decision cell — [(item id, class cell, decision cell or None when the
     table has no decision column, raw line)]. Tier and decision columns are
-    NAMED BY THE HEADER (P4 step 2: cells 1–2 keep their position, tier and
+    NAMED BY THE HEADER (FORMATS §1: cells 1–2 keep their position, tier and
     overrule are named by the header) — runs_layout.walk_tier_column /
     walk_decision_columns; a table without a tier column has no PO-tier rows
     (the three-cell v0.7.6 row is untouched)."""
@@ -5505,7 +5504,7 @@ def _walk_check(run_id):
         # DEV-R12-06 (R12b): no RUN-REPORT at either path — nothing owed is
         # not the same as nothing FOUND; say which.
         return ["G4 close: no %s for run %s at its path or the archive rewrite — the walk "
-                "has no population to check, and that is not a pass (DEV-R12-06)"
+                "has no population to check, and that is not a pass"
                 % (os.path.basename(F["report_row_schema"]["file"]), run_id)], None
     if not items:
         return [], None
@@ -5515,7 +5514,7 @@ def _walk_check(run_id):
         return ["G4 close: %s carries %d failed/blocked/parked/defect item(s) (%s%s) and there "
                 "is no walk artifact %s — P4 step 2's walk is enumerated there, one row per "
                 "item with its classification, and findings surfaced mid-walk land there to be "
-                "disposed of TOGETHER at the gate, not serially (prodsim/F-86)"
+                "disposed of TOGETHER at the gate, not serially"
                 % (fill(F["report_row_schema"]["file"], run_id=run_id), len(items),
                    ", ".join(items[:4]), " …" if len(items) > 4 else "", wrel)], None
     wtxt = _strip_fenced_blocks(read(wp))
@@ -5529,10 +5528,10 @@ def _walk_check(run_id):
     if missing:
         return ["G4 close: %d of %d walk item(s) absent from %s: %s%s — every failed/blocked/"
                 "parked/defect item in the RUN-REPORT (an OPEN `## defects` row included, "
-                "whatever its id family — prodsim/F-127) is a walk row whose FIRST cell is that "
+                "whatever its id family) is a walk row whose FIRST cell is that "
                 "item's id (FORMATS §1 walk row: `| <item id> | <classification> | <disposition + "
                 "basis> | <tier> | <overrule> |`) "
-                "before the gate closes (prodsim/F-86)"
+                "before the gate closes"
                 % (len(missing), len(items), wrel, ", ".join(missing[:4]),
                    " …" if len(missing) > 4 else "")], None
     # prodsim/F-127 (+F-129, F-144) / engine/F-132 / engine/F-150 (v0.7.7):
@@ -5560,15 +5559,14 @@ def _walk_check(run_id):
                    "of each item's row states its class (one of: %s; spaces for hyphens are "
                    "read) before the gate closes: the preparer proposes it, the ORCH or — for "
                    "PO-tier rows — the PO confirms or overrules it (P4 step 2); a walk whose "
-                   "class cells are empty is a draft, not a walk "
-                   "(prodsim/F-127, engine/F-132)"
+                   "class cells are empty is a draft, not a walk"
                    % (len(empty), len(items), wrel, ", ".join(empty[:4]),
                       " …" if len(empty) > 4 else "", vocab))
     if foreign and not archived:
         out.append("G4 close: %d of %d walk item(s) in %s carry a classification that is not a "
                    "walk class: %s%s — cell 2 starts with one of: %s (a status word such as "
                    "`parked` or a placeholder such as `TBD` says what the item IS, not where it "
-                   "goes) (engine/F-150, prodsim/F-127)"
+                   "goes)"
                    % (len(foreign), len(items), wrel, ", ".join(foreign[:4]),
                       " …" if len(foreign) > 4 else "", vocab))
     # DEV-R15-02 (R15b, DESIGN — decided in the PO's absence, flagged for
@@ -5592,7 +5590,7 @@ def _walk_check(run_id):
                    "the gate closes; the class or `%s` is the cell's first word, whole — "
                    "`%s` may be followed only by a date, `by PO` or an ev: citation, and a "
                    "placeholder (`TBD`, `pending`, `?`, `not yet decided`) before or after "
-                   "the word is not a decision (DEV-R15-02, ADV-R16-03)"
+                   "the word is not a decision"
                    % (len(undecided), len(po_rows), wrel, ", ".join(undecided[:4]),
                       " …" if len(undecided) > 4 else "", rl["walk_tier_column"],
                       rl["walk_decision_columns"][0], vocab, rl["walk_confirm_words"][0],
@@ -5623,7 +5621,7 @@ def _walk_check(run_id):
     if bad:
         return ["G4 close: walk row(s) classified `%s` carry no ev: citation: %s — this class "
                 "routes nowhere, so it cites the repairing commit or amendment (ev:commit{…} / "
-                "ev:file{…}) or it is an assertion, not a resolution (platform/F-98; a "
+                "ev:file{…}) or it is an assertion, not a resolution (a "
                 "backticked ev: is a mention)" % (rclass, ", ".join(bad[:4]))], stats
     return [], stats
 
@@ -5762,7 +5760,7 @@ def run_gate(name, args):
         unread = [a for a in args if a.startswith("--") and a not in known]
         if unread:
             return False, ["%s does not read %s — a flag a gate ignores is a scope the caller "
-                           "believes was graded and was not; this gate reads: %s (prodsim/F-94)"
+                           "believes was graded and was not; this gate reads: %s"
                            % (name, ", ".join(unread), ", ".join(sorted(known)) or "no flags")]
     if name == "gate-1":
         positional = [a for a in args if not a.startswith("--")]
@@ -5926,7 +5924,7 @@ def check_parity():
     for tok in sorted(set(re.findall(F["parity"]["schema_token"], text))):
         if tok not in F:
             msgs.append("GATES-SPEC names schema `%s` but formats.json has no such key — the "
-                        "named-schema half of layer parity (verifier F4)" % tok)
+                        "named-schema half of layer parity" % tok)
     for gid in sorted(engine - set(spec_rows.keys())):
         msgs.append("%s is in the engine registry but has no GATES-SPEC row — the two "
                     "declarations of the gate set disagree" % gid)
@@ -5940,7 +5938,7 @@ def check_parity():
     always, p5only = set(F["sweep"]["always"]), set(F["sweep"]["p5_only"])
     for key in sorted(always & p5only):
         msgs.append("%s is in BOTH sweep lists — it would run twice at P5 and the row's `where` can "
-                    "name only one (ADV-R13-08)" % key)
+                    "name only one" % key)
     for gid in sorted(engine, key=lambda g: int(g.split("-")[1])):
         where = str(F["gates"][gid].get("where", "")).lower()
         key = gid.lower()
@@ -5948,17 +5946,17 @@ def check_parity():
         wants_always = "sweep" in where and not wants_p5
         if wants_p5 and key not in p5only:
             msgs.append("%s says `where: %s` in formats.json and is not in sweep.p5_only — a gate "
-                        "nothing calls is inert (v0.7.5, ADV-R13-08)" % (gid, where))
+                        "nothing calls is inert" % (gid, where))
         if wants_always and key not in always:
             msgs.append("%s says `where: %s` in formats.json and is not in sweep.always — a gate "
-                        "nothing calls at the wave boundary is inert there (v0.7.5, ADV-R13-08)"
+                        "nothing calls at the wave boundary is inert there"
                         % (gid, where))
         if "sweep" not in where and key in (always | p5only):
             msgs.append("%s is in a sweep list but its registry row says `where: %s` — the two "
-                        "declarations disagree (v0.7.5)" % (gid, where))
+                        "declarations disagree" % (gid, where))
     for key in sorted(always | p5only):
         if key.upper() not in engine:
-            msgs.append("sweep list names %s and the registry has no such gate (v0.7.5)" % key)
+            msgs.append("sweep list names %s and the registry has no such gate" % key)
     # ---- platform/F-83 (v0.7.5): a subject label is a promise the engine keeps
     # Four gates declared a label and never emitted it, for two releases; the
     # registry and the call sites are two files the package owns, so their
@@ -5968,11 +5966,11 @@ def check_parity():
     labelled = set(g for g in engine if F["gates"][g].get("subject"))
     for gid in sorted(labelled - called):
         msgs.append("%s declares a subject label in formats.json (gates.%s.subject) and gates.py "
-                    "never emits it — a PASS over an empty set would read like a PASS "
-                    "(platform/F-83)" % (gid, gid))
+                    "never emits it — a PASS over an empty set would read like a PASS"
+                    % (gid, gid))
     for gid in sorted(called - labelled):
         msgs.append("gates.py emits a subject note for %s and formats.json declares no label "
-                    "for it — the note is silent (platform/F-83)" % gid)
+                    "for it — the note is silent" % gid)
     # ---- platform/F-92 fix 1 (v0.7.5): no ownership/exemption list may exempt
     # the file that holds it. A four-line insert made plan_schema.
     # agent_writable_paths cover scripts/wow/**, and the run-level ownership
@@ -5983,8 +5981,8 @@ def check_parity():
             for guarded in ("scripts/wow/formats.json", "scripts/wow/gates.py", "docs/process/P3-RUN.md"):
                 if fnmatch.fnmatch(guarded, glob_):
                     msgs.append("plan_schema.%s contains %r, which matches the package-owned path %s "
-                                "— an ownership list that covers its own home is self-licensing "
-                                "(platform/F-92)" % (key, glob_, guarded))
+                                "— an ownership list that covers its own home is self-licensing"
+                                % (key, glob_, guarded))
                     break
     # ---- F-35 (v0.6.4): the machine home is shared by two regex dialects ----
     # \Z is Python end-of-string and a JavaScript literal 'Z' — one key, two
@@ -5994,8 +5992,8 @@ def check_parity():
     for badesc in ("\\\\Z", "\\\\A"):
         if badesc.replace("\\\\", "\\") in raw:
             msgs.append("formats.json contains %s — not portable between the Python and "
-                        "JavaScript engines that share this file; use $(?![\\s\\S]) / ^ "
-                        "(F-35)" % badesc.replace("\\\\", "\\"))
+                        "JavaScript engines that share this file; use $(?![\\s\\S]) / ^"
+                        % badesc.replace("\\\\", "\\"))
     # ---- reverse direction for lane refs (PF-b, pilot #2 on v0.6.0) ---------
     # check_parity asked only "does the engine have what the docs declare?" —
     # engine-ahead-of-docs was invisible. Every commit-trailer kind must be
@@ -6030,7 +6028,7 @@ def check_parity():
             if lit not in txt:
                 msgs.append("trailer %s (kind %s) is in formats.json but undocumented in %s "
                             "— engine-ahead-of-docs, the direction the parity sweep could "
-                            "not see (PF-b)" % (lit, kind, rel))
+                            "not see" % (lit, kind, rel))
     # ---- version authority --------------------------------------------------
     # platform/F-76 (v0.7.4): ids_expanded is the consumer-facing, matchable
     # form of ids.*; it is GENERATED, so drift between it and the load-time
@@ -6039,14 +6037,14 @@ def check_parity():
     exp = F.get("ids_expanded")
     if not isinstance(exp, dict):
         msgs.append("formats.json has no ids_expanded block — consumers have no matchable form "
-                    "of the id grammar (platform/F-76); run `gates.sh formats-expand`")
+                    "of the id grammar; run `gates.sh formats-expand`")
     else:
         for k, v in F["ids"].items():
             if k.startswith("$"):
                 continue
             if exp.get(k) != v:
                 msgs.append("ids_expanded.%s is stale (does not equal the load-time expansion of "
-                            "ids.%s) — regenerate with `gates.sh formats-expand` (platform/F-76)"
+                            "ids.%s) — regenerate with `gates.sh formats-expand`"
                             % (k, k))
     # prodsim/F-77 (v0.7.4): an installed repo's hooks are a LAYER, and layer
     # parity is exactly this check's job — a checkout of pre-install history
@@ -6074,7 +6072,7 @@ def check_parity():
                 sink.append("enforcement layer: hook %s is ABSENT from %s — the gates it carries "
                             "do not run at commit time (a fresh clone or CI checkout starts this "
                             "way: .git/hooks is untracked); run `scripts/wow/gates.sh hooks "
-                            "--install` — no package clone needed (prodsim/F-77, DEV-R11-02)"
+                            "--install` — no package clone needed"
                             % (h, where))
             elif F["install"]["hook_marker"] not in read(hp):
                 sink.append("enforcement layer: hook %s in %s exists and is FOREIGN (no WoW marker) "
@@ -6082,7 +6080,7 @@ def check_parity():
                             "from an older checkout (.git/hooks is untracked, so nothing else "
                             "notices); run `scripts/wow/gates.sh hooks --install` — it chains "
                             "the foreign hook and rotates an older chained copy aside, never "
-                            "destroys (prodsim/F-77)" % (h, where))
+                            "destroys" % (h, where))
     # platform/F-92 fix 2 (v0.7.5): package-owned files carry an install-time
     # digest; drift is "modified since install" — visible, not forbidden.
     dm = F["install"].get("digest_manifest")
@@ -6094,8 +6092,8 @@ def check_parity():
         mode_i = str(cfg().get("package_integrity_check") or "advisory")
         sink_i = msgs if mode_i == "block" else layer_notes
         if recorded is None:
-            sink_i.append("%s is unreadable — the package digest manifest cannot be compared "
-                          "(platform/F-92)" % dm)
+            sink_i.append("%s is unreadable — the package digest manifest cannot be compared"
+                          % dm)
         else:
             drifted = []
             for rel, h in sorted(recorded.items()):
@@ -6114,7 +6112,7 @@ def check_parity():
                               "upstream finding or a self-licensing edit: the ORCH routes each "
                               "named file — a %s row (file it upstream) or restore it; the next "
                               "install refuses to overwrite it without --force-package "
-                              "(platform/F-92, engine/F-154; %s)"
+                              "(%s)"
                               % (len(drifted), ", ".join(drifted[:4]), " …" if len(drifted) > 4 else "",
                                  F["feedback"]["log"],
                                  "blocking: package_integrity_check" if mode_i == "block"
@@ -6163,7 +6161,7 @@ def check_parity():
                 if hv != tv:
                     msgs.append("%s header says v%s but its last-modifying commit is %r — "
                                 "header stamps are last-MODIFIED markers, checked against git "
-                                "history (pilot D2)" % (doc, dm.group(1), title.strip()[:50]))
+                                "history" % (doc, dm.group(1), title.strip()[:50]))
     # ---- audit cycle 3, C6 / C7 / C9 (v0.7.8): three package-repo ratchets ----
     # Patterns and numbers live in formats.json `parity` - this block adds no
     # literal of its own, or it would move the count it guards.
@@ -6178,7 +6176,7 @@ def check_parity():
                     re.search(pz["proven_pending"], x) for x in re.findall(pz["proven_claim"], top_entry)):
                 msgs.append("CHANGELOG top entry is marked RELEASED while its Proven-against line "
                             "still says pending - a release is stamped after the platform run it "
-                            "names, not before (audit cycle 3, C6)")
+                            "names, not before")
         ratchet = pz["byte_ratchet"]
         for doc in sorted(set(matching_docs(pz["byte_ratchet_globs"]) + list(ratchet))):
             if not os.path.isfile(rp(doc)):
@@ -6187,12 +6185,12 @@ def check_parity():
             if doc not in ratchet:
                 msgs.append("%s (%d bytes) is text agents load and has no entry in "
                             "parity.byte_ratchet - a new loaded file enters with its byte count "
-                            "named (audit cycle 3, C7)" % (doc, size))
+                            "named" % (doc, size))
             elif size > ratchet[doc]:
                 msgs.append("%s is %d bytes, over its ratchet of %d (parity.byte_ratchet) - loaded "
                             "text does not grow unseen: cut elsewhere in the file, or raise the "
-                            "number in the same commit and say why in the CHANGELOG (audit cycle "
-                            "3, C7)" % (doc, size, ratchet[doc]))
+                            "number in the same commit and say why in the CHANGELOG"
+                            % (doc, size, ratchet[doc]))
         for eng, rule in sorted(pz["literal_ratchet"].items()):
             if not os.path.isfile(rp(eng)):
                 continue
@@ -6201,7 +6199,7 @@ def check_parity():
             if count > rule["max"]:
                 msgs.append("%s holds %d lines with an inline pattern literal, over its ratchet of "
                             "%d (parity.literal_ratchet) - a new pattern goes to formats.json, the "
-                            "single machine home (OBL-PKG-17; audit cycle 3, C9)"
+                            "single machine home (OBL-PKG-17)"
                             % (eng, count, rule["max"]))
     # ---- registry successor staleness (OBL-PKG-21, audit A5) -----------------
     # An OPEN obligation whose successor names an ALREADY-SHIPPED version is a
@@ -6401,8 +6399,8 @@ def main(argv):
             if hits:
                 bad.append("%s: %d history-rewrite entr%s since the branch was cut — %s — a "
                            "correction is a NEW commit; a rewritten unit branch replaces what "
-                           "was first written with no trace outside this local reflog "
-                           "(prodsim/F-99). Recovery: `git reflog show %s` names the discarded "
+                           "was first written with no trace outside this local reflog"
+                           ". Recovery: `git reflog show %s` names the discarded "
                            "tip(s); re-commit each as a NEW commit on top (`git cherry-pick -n "
                            "<sha>` then commit), record a DEV-ORCH-<nn> naming the rewrite, and "
                            "merge only after this check passes on the restored branch (P3 step 5)"
@@ -6412,7 +6410,7 @@ def main(argv):
             print("HISTORY: %s" % m, file=sys.stderr)
         note = ("subject: %d unit branch(es) of %s" % (checked, run_id) if checked else
                 "subject: 0 unit branch(es) of %s — VACUOUS for this checkout (no wow/%s/U* "
-                "branches here; the check is local to the checkout that holds them, prodsim/F-99)"
+                "branches here; the check is local to the checkout that holds them)"
                 % (run_id, run_id))
         print("     %s" % note)
         if bad:
@@ -6474,14 +6472,14 @@ def main(argv):
                 if not git("rev-parse", "--verify", "--quiet", base).strip():
                     print("REFUSED: --base %r is not a ref this repo can resolve — if this "
                           "repo's default branch is not 'main', set \"main_branch\" (and "
-                          "optionally \"run_base\") in wow.config.json (prodsim/F-65, "
-                          "DEV-R9-11)" % base, file=sys.stderr)
+                          "optionally \"run_base\") in wow.config.json"
+                          % base, file=sys.stderr)
                     return 1
                 if not git("ls-tree", "--name-only", base, "--", plan_rel).strip():
                     print("REFUSED: %s does not exist on --base %r — a run base that does not "
                           "carry the run's plan gives executors nothing to execute and gates "
                           "nothing to grade; cut the base from the branch the run lives on "
-                          "(wow.config.json run_base, prodsim/F-65)" % (plan_rel, base),
+                          "(wow.config.json run_base)" % (plan_rel, base),
                           file=sys.stderr)
                     return 1
                 print("ok: %r matches ids.run and --base %r carries %s" % (rid, base, plan_rel))
@@ -6491,7 +6489,7 @@ def main(argv):
         slug = _run_anatomy(rid)
         if slug is not None and len(slug) > _slug_cap():
             print("REFUSED: slug %r is %d chars; ids.run caps it at %d — rename before any "
-                  "artifact is signed against this id (F-46)"
+                  "artifact is signed against this id"
                   % (slug, len(slug), _slug_cap()), file=sys.stderr)
         else:
             print("REFUSED: %r does not match ids.run (%s) — YYMMDD-<kebab-slug>-r<N>"
